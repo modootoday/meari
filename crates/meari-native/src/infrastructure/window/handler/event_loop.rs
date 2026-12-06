@@ -393,6 +393,20 @@ pub fn show_with_options(
     seconds: Option<u64>,
     options: crate::application::WindowOptions,
 ) -> Result<(), String> {
+    show_with_renderer(
+        document,
+        seconds,
+        options,
+        super::super::WindowRendererChoice::Cpu,
+    )
+}
+
+pub fn show_with_renderer(
+    document: InteractiveDocument,
+    seconds: Option<u64>,
+    options: crate::application::WindowOptions,
+    choice: super::super::WindowRendererChoice,
+) -> Result<(), String> {
     if document.callback_scope().is_some() {
         return Err("callback documents require show_with_runtime and a consumer host".into());
     }
@@ -403,7 +417,8 @@ pub fn show_with_options(
     ));
     println!("native_window_pid={}", std::process::id());
     let event_loop = blitz_shell::create_default_event_loop();
-    let driver = NativeWindowDriver::build(&event_loop, runtime, options, true)?;
+    let driver =
+        NativeWindowDriver::build_with_renderer(&event_loop, runtime, options, true, choice)?;
     let proxy = driver.application.inner.proxy.clone();
     if let Some(seconds) = seconds {
         std::thread::spawn(move || {
