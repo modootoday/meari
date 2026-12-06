@@ -145,6 +145,20 @@ impl<C: NativeChild> NativeWindowPreparation<C> {
             .map_err(NativeAttachProblem::Host)?;
         Ok(self)
     }
+    /// Configure OS window decorations before surface creation (default is `true`).
+    pub fn with_decorations(mut self, decorations: bool) -> Result<Self, NativeAttachProblem> {
+        let inner = self
+            .inner
+            .as_mut()
+            .ok_or(NativeAttachProblem::NotPristine)?;
+        let config = inner
+            .pending_windows
+            .first_mut()
+            .ok_or(NativeAttachProblem::NotPristine)?;
+        let attrs = config.attributes_mut();
+        *attrs = attrs.clone().with_decorations(decorations);
+        Ok(self)
+    }
     pub fn children(&self) -> Rc<WindowLifecycle<C>> {
         self.children.clone()
     }
