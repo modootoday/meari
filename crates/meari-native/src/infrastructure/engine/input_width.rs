@@ -22,6 +22,10 @@ min-width:var(--meari-input-intrinsic-min-width)}";
 const MIN_PROPERTY: &str = "--meari-input-intrinsic-min-width";
 /// HTML `size` default for text inputs.
 const SIZE: f32 = 20.0;
+const FONT_METRIC_CACHE_LIMIT: usize = 256;
+
+/// Cached intrinsic input-width result keyed by `(families, font_size_bits, weight_bits)`.
+pub(super) type FontMetricCache = std::collections::HashMap<(Vec<String>, u32, u32), Option<f32>>;
 
 /// Chromium's average and maximum char width for a font face at `size` px.
 ///
@@ -71,9 +75,29 @@ pub(super) fn intrinsic(avg: f32, max: f32) -> f32 {
     (if max > 0.0 { base + max - avg } else { base }).ceil()
 }
 
-fn primary(fonts: &mut FontContext, style: &style::properties::ComputedValues) -> Option<f32> {
+fn primary(
+    fonts: &mut FontContext,
+    cache: &mut FontMetricCache,
+    style: &style::properties::ComputedValues,
+) -> Option<f32> {
     use style::values::computed::font::{GenericFontFamily, SingleFontFamily};
     let font = style.get_font();
+    let size = font.font_size.computed_size().px();
+    let weight = font.font_weight.value();
+    let key_families: Vec<String> = font
+        .font_family
+        .families
+        .iter()
+        .map(|family| match family {
+            SingleFontFamily::FamilyName(name) => format!("N:{}", name.name),
+            SingleFontFamily::Generic(generic) => format!("G:{generic:?}"),
+        })
+        .collect();
+    let cache_key = (key_families, size.to_bits(), weight.to_bits());
+    if let Some(&cached) = cache.get(&cache_key) {
+        return cached;
+    }
+
     let families = font
         .font_family
         .families
@@ -92,33 +116,41 @@ fn primary(fonts: &mut FontContext, style: &style::properties::ComputedValues) -
             }),
         })
         .collect::<Vec<_>>();
-    let size = font.font_size.computed_size().px();
     let mut layouts = LayoutContext::<()>::new();
     let mut builder = layouts.ranged_builder(fonts, "0", 1.0, true);
     builder.push_default(StyleProperty::FontFamily(FontFamily::List(Cow::Owned(
         families,
     ))));
     builder.push_default(StyleProperty::FontSize(size));
-    builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(
-        font.font_weight.value(),
-    )));
+    builder.push_default(StyleProperty::FontWeight(parley::FontWeight::new(weight)));
     let mut layout = builder.build("0");
     layout.break_all_lines(None);
-    let line = layout.lines().next()?;
-    let run = line.items().find_map(|item| match item {
-        PositionedLayoutItem::GlyphRun(run) => Some(run),
-        PositionedLayoutItem::InlineBox(_) => None,
-    })?;
-    let zero = run.advance();
-    let face = run.run().font();
-    let (avg, max) = char_widths(
-        face.data.data(),
-        face.index,
-        run.run().font_size(),
-        zero,
-        meari_platform::current().avg_char_width_source(),
-    )?;
-    Some(intrinsic(avg, max))
+    let computed = layout
+        .lines()
+        .next()
+        .and_then(|line| {
+            line.items().find_map(|item| match item {
+                PositionedLayoutItem::GlyphRun(run) => Some(run),
+                PositionedLayoutItem::InlineBox(_) => None,
+            })
+        })
+        .and_then(|run| {
+            let zero = run.advance();
+            let face = run.run().font();
+            let (avg, max) = char_widths(
+                face.data.data(),
+                face.index,
+                run.run().font_size(),
+                zero,
+                meari_platform::current().avg_char_width_source(),
+            )?;
+            Some(intrinsic(avg, max))
+        });
+    if cache.len() >= FONT_METRIC_CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(cache_key, computed);
+    computed
 }
 
 fn text_inputs(doc: &HtmlDocument) -> Vec<NodeId> {
@@ -144,6 +176,7 @@ fn text_inputs(doc: &HtmlDocument) -> Vec<NodeId> {
 pub(super) fn refresh(
     doc: &mut HtmlDocument,
     fonts: &mut FontContext,
+    cache: &mut FontMetricCache,
     published: &mut std::collections::HashMap<(NodeId, bool), String>,
 ) -> bool {
     let mut changed = false;
@@ -154,7 +187,7 @@ pub(super) fn refresh(
         let Some(style) = node.primary_styles() else {
             continue;
         };
-        let Some(content) = primary(fonts, &style) else {
+        let Some(content) = primary(fonts, cache, &style) else {
             continue;
         };
         let edges = if style.get_position().box_sizing
@@ -235,5 +268,33 @@ mod tests {
         let avg = 529.0 * 16.0 / 1000.0_f32;
         let max = (1069.0 * 16.0 / 1000.0_f32).max(avg).round();
         assert_eq!(intrinsic(avg.max(avg.round()), max), 178.0);
+    }
+
+    #[test]
+    fn metric_cache_reuses_same_font_size_and_separates_distinct_keys() {
+        let mut fonts = crate::infrastructure::engine::generic_fonts::context();
+        let mut cache = FontMetricCache::new();
+        let doc = HtmlDocument::from_html(
+            r#"<!doctype html><html><body><input id="a" style="font-size:16px"><input id="b" style="font-size:20px"></body></html>"#,
+            blitz_dom::DocumentConfig {
+                font_ctx: Some(fonts.clone()),
+                ..Default::default()
+            },
+        );
+        let mut doc = doc;
+        doc.resolve(0.0);
+        let id_a = doc.get_element_by_id("a").expect("input a");
+        let id_b = doc.get_element_by_id("b").expect("input b");
+        let style_a = doc.get_node(id_a).unwrap().primary_styles().unwrap();
+        let first = primary(&mut fonts, &mut cache, &style_a);
+        assert_eq!(cache.len(), 1);
+        let second = primary(&mut fonts, &mut cache, &style_a);
+        assert_eq!(first, second);
+        assert_eq!(cache.len(), 1);
+        drop(style_a);
+        let style_b = doc.get_node(id_b).unwrap().primary_styles().unwrap();
+        let third = primary(&mut fonts, &mut cache, &style_b);
+        assert_ne!(first, third);
+        assert_eq!(cache.len(), 2);
     }
 }

@@ -21,6 +21,7 @@ pub struct NativeRenderer {
     asset_host: Option<std::sync::Arc<super::asset_provider::AssetProvider>>,
     input_fonts: parley::FontContext,
     input_widths: std::collections::HashMap<(blitz_dom::NodeId, bool), String>,
+    input_width_cache: input_width::FontMetricCache,
     progress_fills: std::collections::HashMap<blitz_dom::NodeId, String>,
     #[cfg(feature = "gl")]
     gl_host: Option<std::rc::Rc<std::cell::RefCell<super::gl::GlHost>>>,
@@ -126,6 +127,7 @@ impl NativeRenderer {
             asset_host: Some(provider),
             input_fonts: fonts,
             input_widths: Default::default(),
+            input_width_cache: Default::default(),
             progress_fills: Default::default(),
             #[cfg(feature = "gl")]
             gl_host: super::gl::current(),
@@ -163,6 +165,7 @@ impl NativeRenderer {
             let inputs = input_width::refresh(
                 &mut self.document,
                 &mut self.input_fonts,
+                &mut self.input_width_cache,
                 &mut self.input_widths,
             );
             let bars = progress::refresh(&mut self.document, &mut self.progress_fills);
@@ -226,15 +229,23 @@ impl NativeRenderer {
             return Err("native scale cannot be represented".into());
         }
         let root = self.document.root_element().id;
-        self.document.mutate().set_attribute(
-            root,
-            blitz_dom::QualName::new(
-                None,
-                blitz_dom::Namespace::from(""),
-                blitz_dom::LocalName::from("class"),
-            ),
-            if environment.layout.dark { "dark" } else { "" },
-        );
+        let expected_class = if environment.layout.dark { "dark" } else { "" };
+        let current_class = self
+            .document
+            .get_node(root)
+            .and_then(|node| node.attr(blitz_dom::LocalName::from("class")))
+            .unwrap_or("");
+        if current_class != expected_class {
+            self.document.mutate().set_attribute(
+                root,
+                blitz_dom::QualName::new(
+                    None,
+                    blitz_dom::Namespace::from(""),
+                    blitz_dom::LocalName::from("class"),
+                ),
+                expected_class,
+            );
+        }
         self.document.set_viewport(viewport);
         self.resolve_assets(self.layout_time)?;
         Ok(())
@@ -282,6 +293,7 @@ impl NativeRenderer {
             asset_host: None,
             input_fonts: fonts,
             input_widths: Default::default(),
+            input_width_cache: Default::default(),
             progress_fills: Default::default(),
             #[cfg(feature = "gl")]
             gl_host: super::gl::current(),
