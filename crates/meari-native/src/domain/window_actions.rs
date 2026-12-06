@@ -15,6 +15,9 @@ pub enum WindowAction {
     SetFullscreen(bool),
     /// Original window-local setter. Applied does not prove OS cursor visibility.
     SetCursorVisible(bool),
+    /// Starts an OS-driven interactive window move for custom-chrome titlebars.
+    /// Call while the primary button is held. Applied means the OS accepted the request.
+    BeginDrag,
     /// Starts an OS-driven interactive resize from the given edge, for apps that draw their own
     /// title bar and borders. Call while the primary button is held (e.g. on pointer down).
     /// Applied means the OS accepted the request; the resize itself is not observed.
@@ -44,7 +47,9 @@ impl ActionCapabilities {
             WindowAction::SetMinimized(_) => self.minimize,
             WindowAction::SetMaximized(_) => self.maximize,
             WindowAction::SetFullscreen(_) => self.borderless_fullscreen,
-            WindowAction::SetCursorVisible(_) | WindowAction::BeginResize(_) => true,
+            WindowAction::SetCursorVisible(_)
+            | WindowAction::BeginDrag
+            | WindowAction::BeginResize(_) => true,
         }
     }
 }
@@ -60,7 +65,9 @@ impl WindowObservation {
             WindowAction::SetMinimized(value) => self.minimized == Some(value),
             WindowAction::SetMaximized(value) => self.maximized == Some(value),
             WindowAction::SetFullscreen(value) => self.borderless_monitor_coverage == Some(value),
-            WindowAction::SetCursorVisible(_) | WindowAction::BeginResize(_) => false,
+            WindowAction::SetCursorVisible(_)
+            | WindowAction::BeginDrag
+            | WindowAction::BeginResize(_) => false,
         }
     }
 }

@@ -188,7 +188,7 @@ impl WindowActions {
         }
         Ok(changed || transitioned)
     }
-    /// Only cursor setters and resize starts have call-completion semantics instead of an OS observation.
+    /// Only cursor setters and interactive drag/resize starts have call-completion semantics.
     pub fn applied(&mut self, ticket: ActionTicket) -> Result<(), ActionError> {
         self.current(ticket.scope)?;
         let record = self
@@ -199,7 +199,9 @@ impl WindowActions {
         if record.status != ActionStatus::Issued
             || !matches!(
                 record.action,
-                WindowAction::SetCursorVisible(_) | WindowAction::BeginResize(_)
+                WindowAction::SetCursorVisible(_)
+                    | WindowAction::BeginDrag
+                    | WindowAction::BeginResize(_)
             )
         {
             return Err(ActionError::StaleRequest);

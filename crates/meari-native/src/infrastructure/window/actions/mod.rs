@@ -290,6 +290,9 @@ impl ActionBinding {
                             window.set_cursor_visible(value);
                             self.cursor_hidden.set(!value);
                         }
+                        WindowAction::BeginDrag => {
+                            window.drag_window().map_err(|_| ActionError::Unsupported)?;
+                        }
                         WindowAction::BeginResize(direction) => {
                             window
                                 .drag_resize_window(resize_direction(direction))
@@ -319,7 +322,9 @@ impl ActionBinding {
             }
             if matches!(
                 command.action,
-                WindowAction::SetCursorVisible(_) | WindowAction::BeginResize(_)
+                WindowAction::SetCursorVisible(_)
+                    | WindowAction::BeginDrag
+                    | WindowAction::BeginResize(_)
             ) {
                 model.applied(command.ticket)?;
                 self.cursor_hide_activity.set(None);

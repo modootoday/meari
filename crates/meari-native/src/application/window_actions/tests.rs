@@ -554,8 +554,7 @@ fn execution_guard_requires_issued_and_never_replays_terminal_or_queued_records(
     }
     assert_eq!(model.record(id(1)), Some(admitted.record));
 }
-#[test]
-fn resize_start_is_supported_without_window_state_and_completes_on_call() {
+fn assert_transient_window_action_applied(action: WindowAction) {
     let mut model = ready(2);
     model
         .observe(
@@ -565,7 +564,6 @@ fn resize_start_is_supported_without_window_state_and_completes_on_call() {
             Duration::from_millis(1),
         )
         .unwrap();
-    let action = WindowAction::BeginResize(ResizeDirection::SouthEast);
     assert!(ActionCapabilities::default().supports(action));
     assert!(!WindowObservation::default().matches(action));
     model.admit(scope(1), id(1), action).unwrap();
@@ -575,4 +573,12 @@ fn resize_start_is_supported_without_window_state_and_completes_on_call() {
         model.take_result(id(1)).unwrap().status,
         ActionStatus::Applied
     );
+}
+#[test]
+fn resize_start_is_supported_without_window_state_and_completes_on_call() {
+    assert_transient_window_action_applied(WindowAction::BeginResize(ResizeDirection::SouthEast));
+}
+#[test]
+fn drag_start_is_supported_without_window_state_and_completes_on_call() {
+    assert_transient_window_action_applied(WindowAction::BeginDrag);
 }
