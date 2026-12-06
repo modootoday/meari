@@ -214,6 +214,7 @@ impl InteractiveDocument {
         )?;
         document.source_schema = app.source_schema()?;
         document.application = Some(app.clone());
+        document.window_title = (!app.title.trim().is_empty()).then(|| app.title.clone());
         document.application_generation = app.stamp.generation;
         document.application_definition_revision = 1;
         Ok(document)

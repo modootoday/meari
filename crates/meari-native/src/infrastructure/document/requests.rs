@@ -333,6 +333,18 @@ impl InteractiveDocument {
                 .iter()
                 .find(|e| e.path == element.path)
                 .ok_or("source shape changed during widget state update")?;
+            let skip_controlled_value = controlled_input
+                && element.controlled_checked.is_none()
+                && element.attributes.get("value").is_some_and(|value| {
+                    self.renderer
+                        .document
+                        .get_node(node)
+                        .and_then(|n| n.element_data())
+                        .and_then(|e| e.text_input_data())
+                        .is_some_and(|input| {
+                            input.editor.is_composing() || input.editor.raw_text() == value
+                        })
+                });
             let mut mutation = self.renderer.document.mutate();
             for key in previous
                 .attributes
@@ -363,7 +375,9 @@ impl InteractiveDocument {
                     if !checked {
                         mutation.clear_attribute(node, name("checked"));
                     }
-                } else if let Some(value) = element.attributes.get("value") {
+                } else if !skip_controlled_value
+                    && let Some(value) = element.attributes.get("value")
+                {
                     mutation.set_attribute(node, name("value"), value);
                 }
             }

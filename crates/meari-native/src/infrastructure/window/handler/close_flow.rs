@@ -1,21 +1,9 @@
 //! Split from the parent module to keep files under the 600-line structure limit.
 use super::super::*;
 use crate::infrastructure::native_host::{self, access};
-use accesskit_xplat::{EventHandler, WindowEvent as AccessibilityEvent};
 use anyrender::WindowRenderer;
-use blitz_shell::BlitzShellEvent;
 use parent::NativeFrameObservation;
 use winit::{event_loop::ActiveEventLoop, window::WindowId};
-
-impl EventHandler for Handler {
-    fn handle_accesskit_event(&self, event: AccessibilityEvent) {
-        self.proxy
-            .send_event(BlitzShellEvent::embedder_event(A11yEvent {
-                window: self.window,
-                event,
-            }));
-    }
-}
 
 impl Application {
     pub(in super::super) fn poll_owned_timers(&mut self) -> Option<std::time::Instant> {
@@ -305,6 +293,7 @@ impl Application {
             }
             self.pending_removals.insert(id);
             self.adapters.remove(&id);
+            self.input_states.remove(&id);
             self.frames.remove(&id);
             self.inner.windows.remove(&id);
         } else {
