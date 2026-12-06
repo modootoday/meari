@@ -80,19 +80,27 @@ fn host_names(host: &impl PlatformHost, generic: GenericFamily) -> Vec<&'static 
 }
 
 /// Verified files of the default font cache, loaded once per process. Every cached pin is
-/// registered; a missing or damaged canonical (Latin/Hangul/Japanese) file prints one line
-/// naming `meari fonts fetch` and the document falls back to host fonts. Never downloads.
+/// registered; corrupt or unreadable files warn to stderr, while an unpopulated cache quietly
+/// falls back to OS host fonts unless `MEARI_FONT_DIAGNOSTICS` is set. Never downloads.
+fn should_warn_font_error(error: &str, diagnostics_enabled: bool) -> bool {
+    !error.contains("not in the cache (") || diagnostics_enabled
+}
+
 fn cached_faces() -> &'static [&'static [u8]] {
     static FACES: OnceLock<Vec<&'static [u8]>> = OnceLock::new();
     FACES.get_or_init(|| {
         let cache = crate::infrastructure::fonts::FontCache::default_location();
+        let diagnostics = std::env::var_os("MEARI_FONT_DIAGNOSTICS")
+            .is_some_and(|v| !v.is_empty());
         let mut faces = Vec::new();
         let mut problem = None;
         for pin in MANIFEST {
             match cache.load(pin) {
                 Ok(bytes) => faces.push(&*Box::leak(bytes.into_boxed_slice())),
                 Err(e) if UI_SCRIPTS.contains(&pin.script) => {
-                    problem.get_or_insert(e);
+                    if should_warn_font_error(&e, diagnostics) {
+                        problem.get_or_insert(e);
+                    }
                 }
                 Err(_) => {}
             }
@@ -159,5 +167,15 @@ mod tests {
                 assert_eq!(&resolved[..3], &ids, "{generic:?}");
             }
         }
+    }
+
+    #[test]
+    fn missing_cache_is_quiet_unless_diagnostics_enabled_and_corruption_always_warns() {
+        let missing = "font Noto Sans not in the cache (runtime/fonts: not found)";
+        let corrupt = "font checksum mismatch for NotoSans.ttf: expected 10 bytes";
+        assert!(!should_warn_font_error(missing, false));
+        assert!(should_warn_font_error(missing, true));
+        assert!(should_warn_font_error(corrupt, false));
+        assert!(should_warn_font_error(corrupt, true));
     }
 }

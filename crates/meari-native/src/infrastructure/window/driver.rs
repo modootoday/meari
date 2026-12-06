@@ -170,7 +170,7 @@ impl NativeWindowDriver {
             super::WindowRendererChoice::Cpu,
         )
     }
-    fn build_with_renderer<H: NativeWindowHost>(
+    pub(super) fn build_with_renderer<H: NativeWindowHost>(
         event_loop: &blitz_shell::EventLoop,
         runtime: Rc<RefCell<NativeHostRuntime<H>>>,
         options: crate::application::WindowOptions,

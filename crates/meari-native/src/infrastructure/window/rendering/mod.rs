@@ -18,6 +18,8 @@ use std::{sync::Arc, time::Instant};
 pub enum WindowRendererChoice {
     #[default]
     Cpu,
+    /// Prefer hardware GPU (`window-gpu`), cleanly falling back to `Cpu` if unavailable.
+    Auto,
     /// Fail rather than silently using a CPU adapter. Requires `window-gpu`.
     Gpu,
     /// Diagnostic opt-in to a software GPU adapter; explicitly reported as fallback.
@@ -86,7 +88,10 @@ impl NativeWindowRenderer {
             return Err("renderer already active".into());
         }
         #[cfg(not(feature = "window-gpu"))]
-        if choice != WindowRendererChoice::Cpu {
+        if matches!(
+            choice,
+            WindowRendererChoice::Gpu | WindowRendererChoice::GpuAllowSoftware
+        ) {
             return Err("GPU window rendering requires feature window-gpu".into());
         }
         self.choice = choice;
@@ -195,6 +200,27 @@ impl WindowRenderer for NativeWindowRenderer {
                 Backend::Cpu(Box::new(cpu))
             }),
             #[cfg(feature = "window-gpu")]
+            WindowRendererChoice::Auto => match gpu::Gpu::new(window.clone(), self.size, false) {
+                Ok(gpu) => {
+                    self.status.selected = Some(WindowBackend::VelloGpu);
+                    self.status.software_fallback = gpu.software;
+                    self.status.adapter = Some(gpu.adapter.clone());
+                    Ok(Backend::Gpu(Box::new(gpu)))
+                }
+                Err(reason) => cpu::Cpu::new(window, self.size).map(|cpu| {
+                    self.status.selected = Some(WindowBackend::VelloCpu);
+                    self.status.software_fallback = false;
+                    self.status.adapter = Some(format!("CPU fallback ({reason})"));
+                    Backend::Cpu(Box::new(cpu))
+                }),
+            },
+            #[cfg(not(feature = "window-gpu"))]
+            WindowRendererChoice::Auto => cpu::Cpu::new(window, self.size).map(|cpu| {
+                self.status.selected = Some(WindowBackend::VelloCpu);
+                self.status.adapter = Some("CPU fallback (window-gpu disabled)".into());
+                Backend::Cpu(Box::new(cpu))
+            }),
+            #[cfg(feature = "window-gpu")]
             choice => gpu::Gpu::new(
                 window,
                 self.size,
@@ -286,5 +312,12 @@ mod tests {
         assert!(!renderer.did_submit);
         assert!(renderer.take_error().is_some());
         assert!(renderer.status().selected.is_none());
+    }
+    #[test]
+    fn auto_choice_is_accepted_before_surface_without_claiming_active() {
+        let mut renderer = NativeWindowRenderer::new();
+        renderer.select(WindowRendererChoice::Auto).unwrap();
+        assert_eq!(renderer.choice, WindowRendererChoice::Auto);
+        assert!(!renderer.is_active());
     }
 }
