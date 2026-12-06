@@ -114,6 +114,17 @@ impl<C: NativeChild> NativeWindowPreparation<C> {
             actions,
         })
     }
+    /// Prepare a native window selecting an explicit renderer policy before surface creation.
+    pub fn new_with_renderer(
+        event_loop: &blitz_shell::EventLoop,
+        document: NativeDocumentHandle,
+        limits: LifecycleLimits,
+        options: WindowOptions,
+        observer: Option<NativeWindowObserver>,
+        choice: super::WindowRendererChoice,
+    ) -> Result<Self, NativeAttachProblem> {
+        Self::new(event_loop, document, limits, options, observer)?.with_renderer(choice)
+    }
     /// Opt-in before attach. The default remains CPU with `features = ["window"]`.
     /// GPU initialization errors are observable on the driver after surface creation.
     pub fn with_renderer(

@@ -23,6 +23,17 @@ pub fn tree(document: &InteractiveDocument) -> TreeUpdate {
             node.set_hidden();
         }
     }
+    let hidden_paths: Vec<&str> = document
+        .elements()
+        .iter()
+        .filter(|ancestor| {
+            ancestor
+                .attributes
+                .get("aria-hidden")
+                .is_some_and(|v| v == "true")
+        })
+        .map(|ancestor| ancestor.path.as_str())
+        .collect();
     for element in document.elements() {
         let Some(id) = document.renderer.document.get_element_by_id(&element.id) else {
             continue;
@@ -42,13 +53,10 @@ pub fn tree(document: &InteractiveDocument) -> TreeUpdate {
                 .attributes
                 .get("aria-disabled")
                 .is_some_and(|v| v == "true");
-        let hidden = document.elements().iter().any(|ancestor| {
-            (element.path == ancestor.path
-                || element.path.starts_with(&format!("{}/", ancestor.path)))
-                && ancestor
-                    .attributes
-                    .get("aria-hidden")
-                    .is_some_and(|v| v == "true")
+        let hidden = hidden_paths.iter().any(|ancestor| {
+            element.path == *ancestor
+                || (element.path.starts_with(ancestor)
+                    && element.path.as_bytes().get(ancestor.len()) == Some(&b'/'))
         });
         if hidden {
             node.set_hidden();
