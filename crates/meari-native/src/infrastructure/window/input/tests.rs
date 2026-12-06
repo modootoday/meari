@@ -220,3 +220,65 @@ fn close_and_counter_overflow_preserve_bounded_activity_failure() {
     );
     assert_eq!(activity.latest(scope(1)), Err(ActionError::Closing));
 }
+
+#[test]
+fn shortcut_and_multichar_key_translation_handles_layouts_altgr_and_composition() {
+    use keyboard_types::{Key, NamedKey};
+    use winit::keyboard::{
+        Key as WinitKey, KeyCode, ModifiersState, NamedKey as WinitNamed, PhysicalKey,
+    };
+
+    // Korean 2-bulsik / shifted / CapsLock normalization for Ctrl+A/C/V/X
+    assert_eq!(
+        editing::resolve_key_parts(
+            &WinitKey::Character("ㅁ".into()),
+            &PhysicalKey::Code(KeyCode::KeyA),
+            Some("ㅁ"),
+            ModifiersState::CONTROL,
+            false,
+        ),
+        Key::Character("a".into())
+    );
+    assert_eq!(
+        editing::resolve_key_parts(
+            &WinitKey::Character("V".into()),
+            &PhysicalKey::Code(KeyCode::KeyV),
+            Some("\u{16}"),
+            ModifiersState::CONTROL | ModifiersState::SHIFT,
+            false,
+        ),
+        Key::Character("v".into())
+    );
+    // AltGr (Ctrl+Alt) must not be hijacked as a Ctrl shortcut.
+    assert_eq!(
+        editing::resolve_key_parts(
+            &WinitKey::Character("á".into()),
+            &PhysicalKey::Code(KeyCode::KeyA),
+            Some("á"),
+            ModifiersState::CONTROL | ModifiersState::ALT,
+            false,
+        ),
+        Key::Character("á".into())
+    );
+    // Printable multi-char text promotes cleanly when not composing; control text does not.
+    assert_eq!(
+        editing::resolve_key_parts(
+            &WinitKey::Unidentified(winit::keyboard::NativeKey::Unidentified),
+            &PhysicalKey::Code(KeyCode::KeyA),
+            Some("한글"),
+            ModifiersState::empty(),
+            false,
+        ),
+        Key::Character("한글".into())
+    );
+    assert_eq!(
+        editing::resolve_key_parts(
+            &WinitKey::Named(WinitNamed::Backspace),
+            &PhysicalKey::Code(KeyCode::Backspace),
+            Some("\u{8}"),
+            ModifiersState::empty(),
+            false,
+        ),
+        Key::Named(NamedKey::Backspace)
+    );
+}

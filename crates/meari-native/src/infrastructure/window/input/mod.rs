@@ -4,6 +4,9 @@ use crate::application::window_actions::*;
 use std::time::Duration;
 use winit::{event::WindowEvent, window::WindowId};
 
+mod editing;
+pub(super) use editing::WindowInputState;
+
 pub(super) struct InputActivity {
     host: u64,
     sequence: u64,

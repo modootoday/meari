@@ -16,6 +16,7 @@ pub struct InteractiveDocument {
     pub session: Session,
     pub source: Component,
     pub viewport: Viewport,
+    pub(crate) window_title: Option<String>,
     pub last_error: Option<String>,
     pub input_values: BTreeMap<String, String>,
     pub(super) range_inputs: super::range_input::RangeInputs,

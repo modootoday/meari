@@ -103,6 +103,7 @@ impl NativeWindowDriver {
             application: Application {
                 inner,
                 adapters: HashMap::new(),
+                input_states: HashMap::new(),
                 errors: Arc::new(std::sync::Mutex::new(Vec::new())),
                 frames: HashMap::new(),
                 hosts: HashMap::from([(host, port)]),
@@ -131,6 +132,7 @@ impl NativeWindowDriver {
             application: Application {
                 inner,
                 adapters: HashMap::new(),
+                input_states: HashMap::new(),
                 errors: Arc::new(std::sync::Mutex::new(Vec::new())),
                 frames: HashMap::new(),
                 hosts: HashMap::from([(host, port)]),
@@ -194,6 +196,7 @@ impl NativeWindowDriver {
             application: Application {
                 inner,
                 adapters: HashMap::new(),
+                input_states: HashMap::new(),
                 errors: Arc::new(std::sync::Mutex::new(Vec::new())),
                 frames: HashMap::new(),
                 hosts: HashMap::from([(handle.id(), port)]),
@@ -290,6 +293,7 @@ impl Drop for NativeWindowDriver {
         }
         self.application.inner.windows.clear();
         self.application.adapters.clear();
+        self.application.input_states.clear();
         for port in self.application.hosts.values() {
             let _ = port.removed(true);
         }

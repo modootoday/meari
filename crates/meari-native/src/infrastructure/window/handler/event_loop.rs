@@ -117,29 +117,20 @@ impl ApplicationHandler for Application {
             &event,
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_)
         );
-        if let Some(adapter) = self.adapters.get_mut(&id) {
+        if let Some(state) = self.adapters.get_mut(&id) {
             if let WindowEvent::Focused(focused) = &event {
-                adapter.set_focus(*focused);
+                state.adapter.set_focus(*focused);
             }
-            // Viewport changes are projected on the next redraw. OS bounds are updated below.
-            if let Some(view) = self.inner.windows.get(&id) {
-                let position = view
-                    .window
-                    .outer_position()
-                    .unwrap_or_default()
-                    .cast::<f64>();
-                let outer = view.window.outer_size().cast::<f64>();
-                let inner_position = view.window.surface_position().cast::<f64>();
-                let inner = view.window.surface_size().cast::<f64>();
-                adapter.set_window_bounds(
-                    accesskit::Rect::from_origin_size(
-                        (position.x, position.y),
-                        (outer.width, outer.height),
-                    ),
-                    accesskit::Rect::from_origin_size(
-                        (inner_position.x, inner_position.y),
-                        (inner.width, inner.height),
-                    ),
+            if matches!(
+                &event,
+                WindowEvent::Moved(_)
+                    | WindowEvent::SurfaceResized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+            ) && let Some(view) = self.inner.windows.get(&id)
+            {
+                super::host_refresh::sync_adapter_window_bounds(
+                    &mut state.adapter,
+                    view.window.as_ref(),
                 );
             }
         }
@@ -153,24 +144,43 @@ impl ApplicationHandler for Application {
             return;
         }
         let size_changed = matches!(event, WindowEvent::SurfaceResized(_));
-        self.inner.window_event(event_loop, id, event);
+        let passive_motion = matches!(
+            event,
+            WindowEvent::PointerMoved { .. }
+                | WindowEvent::PointerEntered { .. }
+                | WindowEvent::PointerLeft { .. }
+                | WindowEvent::ModifiersChanged(_)
+        );
+        let sync_ime = matches!(
+            event,
+            WindowEvent::Focused(true) | WindowEvent::PointerButton { .. }
+        );
+        if !self.handle_text_or_ime_window_event(id, &event) {
+            self.inner.window_event(event_loop, id, event);
+        }
         if size_changed {
             self.observe_host_geometry(id);
+            self.note_resize_for_accessibility(id);
         }
         if host_changed {
             self.refresh_host(id);
         }
         self.files(id);
-        if self
+        let dispatched_input = self
             .inner
             .windows
             .get(&id)
             .and_then(|view| access::handle(view.doc.as_ref()))
-            .is_some_and(|handle| handle.take_dispatched_input())
-        {
+            .is_some_and(|handle| handle.take_dispatched_input());
+        if dispatched_input {
             self.after_dispatch(id, native_host::HostTurnReason::Input);
         }
-        self.update(id);
+        if sync_ime || dispatched_input {
+            self.sync_ime_for_window(id);
+        }
+        if !size_changed && (!passive_motion || dispatched_input) {
+            self.update(id);
+        }
     }
     fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
         while let Ok(event) = self.inner.event_queue.try_recv() {
@@ -229,6 +239,7 @@ impl ApplicationHandler for Application {
                         && let Some(id) = self.window_for_host(signal.host)
                     {
                         self.drive_window_actions(id);
+                        self.update(id);
                     }
                     let id = self.window_for_host(signal.host);
                     if let Some(id) = id {
@@ -281,9 +292,8 @@ impl ApplicationHandler for Application {
             .retain(|id, _| self.inner.windows.contains_key(id));
         self.adapters
             .retain(|id, _| self.inner.windows.contains_key(id));
-        for id in self.inner.windows.keys().copied().collect::<Vec<_>>() {
-            self.update(id);
-        }
+        self.input_states
+            .retain(|id, _| self.inner.windows.contains_key(id));
     }
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         self.poll_window_actions();
@@ -369,12 +379,15 @@ impl ApplicationHandler for Application {
         for error in gpu_errors {
             self.report(error);
         }
+        self.flush_throttled_accessibility();
+        let a11y_next = self.next_accessibility_deadline();
         let gpu_next = gpu_poll.then(|| std::time::Instant::now() + Duration::from_millis(2));
         let next = next
             .into_iter()
             .chain(host_next)
             .chain(timer_next)
             .chain(gpu_next)
+            .chain(a11y_next)
             .min();
         scheduling::apply_deadline(event_loop, next, &mut self.lifecycle_deadline);
     }

@@ -1,6 +1,6 @@
 //! Winit/softbuffer surface with our AccessKit action handler, rather than the upstream TODO.
 use crate::infrastructure::native_host::{self, access};
-use accesskit_xplat::{Adapter, WindowEvent as AccessibilityEvent};
+use accesskit_xplat::WindowEvent as AccessibilityEvent;
 use blitz_shell::{BlitzApplication, BlitzShellProxy, WindowConfig};
 use std::{
     collections::{HashMap, HashSet},
@@ -16,10 +16,6 @@ use winit::{
 struct A11yEvent {
     window: WindowId,
     event: AccessibilityEvent,
-}
-struct Handler {
-    window: WindowId,
-    proxy: BlitzShellProxy,
 }
 struct Stop;
 mod rendering;
@@ -69,7 +65,8 @@ pub use preparation::{
 pub use wake::NativeWindowWake;
 struct Application {
     inner: BlitzApplication<NativeWindowRenderer>,
-    adapters: HashMap<WindowId, Adapter>,
+    adapters: HashMap<WindowId, self::handler::host_refresh::WindowAccessibility>,
+    input_states: HashMap<WindowId, input::WindowInputState>,
     errors: Arc<std::sync::Mutex<Vec<String>>>,
     frames: HashMap<WindowId, super::checked_window::WindowFrames>,
     hosts: HashMap<u64, Box<dyn native_host::window_port::WindowHostPort>>,

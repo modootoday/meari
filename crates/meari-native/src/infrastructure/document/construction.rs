@@ -173,6 +173,7 @@ impl InteractiveDocument {
             session,
             source,
             viewport,
+            window_title: None,
             last_error: None,
             input_values: BTreeMap::new(),
             range_inputs: Default::default(),
@@ -236,6 +237,8 @@ impl InteractiveDocument {
                 Some(super::super::state_program::mount(document.source.clone())?);
         }
         document.application = Some(definition.clone());
+        document.window_title =
+            (!definition.title.trim().is_empty()).then(|| definition.title.clone());
         document.application_generation = definition.stamp.generation;
         document.application_definition_revision = 1;
         Ok(document)
