@@ -14,6 +14,8 @@ use winit::{
 pub(in super::super) struct WindowInputState {
     pub ime_composing: bool,
     pub ime_enabled: bool,
+    pub last_cursor: Option<meari::domain::interaction_events::CursorKind>,
+    pub file_drop: super::file_drop::FileDropState,
 }
 
 fn is_macos_host() -> bool {
@@ -289,7 +291,19 @@ impl Application {
                     return true;
                 };
                 let mods = view.keyboard_modifiers.state();
-                if event.state.is_pressed()
+                let blitz_key = translate_winit_key_event(event, mods, ime_composing);
+                let ui_event = if event.state.is_pressed() {
+                    UiEvent::KeyDown(blitz_key)
+                } else {
+                    UiEvent::KeyUp(blitz_key)
+                };
+                view.doc.handle_ui_event(ui_event);
+                let default_prevented = access::with(view.doc.as_ref(), |document| {
+                    document.last_key_default_prevented()
+                })
+                .unwrap_or(false);
+                if !default_prevented
+                    && event.state.is_pressed()
                     && let PhysicalKey::Code(key_code) = event.physical_key
                     && (mods.control_key() || mods.meta_key())
                     && !mods.alt_key()
@@ -301,15 +315,9 @@ impl Application {
                         _ => {}
                     }
                 }
-                let blitz_key = translate_winit_key_event(event, mods, ime_composing);
-                let ui_event = if event.state.is_pressed() {
-                    UiEvent::KeyDown(blitz_key)
-                } else {
-                    UiEvent::KeyUp(blitz_key)
-                };
-                view.doc.handle_ui_event(ui_event);
                 view.window.request_redraw();
                 self.sync_ime_for_window(id);
+                self.sync_cursor_for_window(id);
                 true
             }
             _ => false,

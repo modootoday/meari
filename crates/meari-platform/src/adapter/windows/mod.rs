@@ -23,6 +23,8 @@ impl PlatformHost for WindowsHost {
     }
 }
 
+#[cfg(windows)]
+pub mod clipboard;
 #[cfg(all(windows, feature = "gl"))]
 pub mod gl;
 #[cfg(windows)]

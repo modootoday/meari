@@ -1,19 +1,18 @@
-//! `useReducer` lowered to ordinary state: `const [n, dispatch] = useReducer(reducer, 0)`.
-//!
-//! The reducer must be a module-level `function reducer(state, action)` whose body selects one
-//! returned expression by a literal action (`action === "x"`, `action.type === "x"`, via
-//! `return c ? a : b` chains, `if (c) return a;` sequences or `switch`). Every `dispatch(literal)`
-//! call is resolved at compile time to the selected branch and lowered to a state updater over
-//! `state`, so both runtimes keep using the existing validated state program. Anything else
-//! (actions carrying payloads, reducers reading free variables, non-literal dispatch) is
-//! rejected instead of approximated.
+//! `useReducer` lowered to validated state transitions, supporting scalar payload actions
+//! (`dispatch({ type: "select", id: "node-1" })`, `dispatch({ type: "add", by: 5 })`, and
+//! keyed `.map()` item payload clicks).
 use super::super::{err, location};
+use super::expression::ActionPayload;
+use crate::application::carriers::{
+    ITEM_CLICK_ATTRIBUTE, ItemClickSpec, ItemClickUpdate, STATE_EVENT_PREFIX,
+};
 use crate::domain::{
     Diagnostic, Node, NodeKind, Value,
     component_state::StateValue,
     hook_expression::{Entry, Kind},
     node_slots::NodeSlot,
-    state_program::{StateBinding, StateUpdate},
+    state_expression::StateExpression,
+    state_program::{StateBinding, StateEvent, StateUpdate},
 };
 use oxc_ast::ast::*;
 use oxc_syntax::operator::BinaryOperator;
@@ -73,10 +72,15 @@ pub(in super::super) fn function<'a>(
 }
 
 pub(in super::super) fn is_declaration(statement: &Statement<'_>) -> bool {
-    matches!(statement, Statement::VariableDeclaration(declaration)
-        if declaration.declarations.iter().any(|binding| matches!(&binding.init,
-            Some(Expression::CallExpression(call))
-                if matches!(&call.callee, Expression::Identifier(name) if name.name == "useReducer"))))
+    matches!(
+        statement,
+        Statement::VariableDeclaration(declaration)
+            if declaration.declarations.iter().any(|binding| matches!(
+                &binding.init,
+                Some(Expression::CallExpression(call))
+                    if matches!(&call.callee, Expression::Identifier(name) if name.name == "useReducer")
+            ))
+    )
 }
 
 /// `const [value, dispatch] = useReducer(reducer, literal)`; records `dispatch -> reducer`.
@@ -142,21 +146,71 @@ pub(in super::super) fn declaration(
     })
 }
 
-/// The literal tag a dispatch carries: a string action, or `{ type: "x" }`.
-fn tag(update: &StateUpdate) -> Option<String> {
+/// Extracts `(action_type, scalar_payload_fields)` from a static dispatch update.
+fn extract_action(
+    update: &StateUpdate,
+    function: &Function<'_>,
+) -> Result<(String, BTreeMap<String, StateValue>), Diagnostic> {
     match update {
-        StateUpdate::Set(StateValue::String(text)) => Some(text.clone()),
-        StateUpdate::Set(StateValue::Structured(expression)) => match &expression.kind {
-            Kind::Record(entries) => match entries.as_slice() {
-                [Entry::Field { key, value }] if key == "type" => match &value.kind {
-                    Kind::Text(text) => Some(text.clone()),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
+        StateUpdate::Set(StateValue::String(text)) => Ok((text.clone(), BTreeMap::new())),
+        StateUpdate::DispatchPayload(payload) => {
+            Ok((payload.action_type.clone(), payload.fields.clone()))
+        }
+        StateUpdate::Set(StateValue::Structured(expression)) => {
+            let Kind::Record(entries) = &expression.kind else {
+                return Err(Diagnostic::unsupported(
+                    expression.span,
+                    "dispatch action object must be a plain record literal",
+                ));
+            };
+            let mut action_type = None;
+            let mut fields = BTreeMap::new();
+            for entry in entries {
+                let Entry::Field { key, value } = entry else {
+                    return Err(Diagnostic::unsupported(
+                        expression.span,
+                        "spread in dispatch action payload is unsupported",
+                    ));
+                };
+                if key == "type" {
+                    let Kind::Text(text) = &value.kind else {
+                        return Err(Diagnostic::unsupported(
+                            value.span,
+                            "dispatch action `type` must be a string literal",
+                        ));
+                    };
+                    action_type = Some(text.clone());
+                    continue;
+                }
+                let scalar = match &value.kind {
+                    Kind::Text(text) => StateValue::String(text.clone()),
+                    Kind::Boolean(flag) => StateValue::Bool(*flag),
+                    Kind::Number(bits) => StateValue::Number(
+                        serde_json::Number::from_f64(f64::from_bits(*bits)).ok_or_else(|| {
+                            Diagnostic::unsupported(value.span, "finite numeric payload required")
+                        })?,
+                    ),
+                    _ => {
+                        return Err(Diagnostic::unsupported(
+                            value.span,
+                            "reducer payload field must be a string, number, or boolean literal",
+                        ));
+                    }
+                };
+                fields.insert(key.clone(), scalar);
+            }
+            let action_type = action_type.ok_or_else(|| {
+                Diagnostic::unsupported(
+                    expression.span,
+                    "dispatch action object requires a string literal `type` field",
+                )
+            })?;
+            Ok((action_type, fields))
+        }
+        _ => Err(err(
+            function,
+            "dispatch requires a string or { type, ... } scalar payload action",
+        )),
     }
 }
 
@@ -263,7 +317,9 @@ fn select<'b>(
                 let start = switch
                     .cases
                     .iter()
-                    .position(|case| matches!(&case.test, Some(Expression::StringLiteral(text)) if text.value == action))
+                    .position(|case| {
+                        matches!(&case.test, Some(Expression::StringLiteral(text)) if text.value == action)
+                    })
                     .or_else(|| switch.cases.iter().position(|case| case.test.is_none()));
                 if let Some(test) = switch.cases.iter().find_map(|case| {
                     case.test
@@ -272,7 +328,6 @@ fn select<'b>(
                 }) {
                     return Err(err(test, "reducer case requires a string literal"));
                 }
-                // Fall-through: from the selected case, bodies run in order until a return/break.
                 if let Some(start) = start {
                     for case in &switch.cases[start..] {
                         let mut broke = false;
@@ -314,66 +369,171 @@ fn select<'b>(
 
 fn lower(update: &mut StateUpdate, reducer: &Reducer<'_>) -> Result<(), Diagnostic> {
     let function = reducer.function;
-    let action = tag(update).ok_or_else(|| {
-        err(
-            function,
-            "dispatch requires a string or { type } literal action",
-        )
-    })?;
+    let (action, fields) = extract_action(update, function)?;
     let body = function
         .body
         .as_ref()
         .ok_or_else(|| err(function, "reducer body required"))?;
     let selected = select(&body.statements, reducer, &action)?
         .ok_or_else(|| err(function, "dispatched action has no reducer return"))?;
-    *update = super::captured(selected, Some(reducer.state.as_str()))?;
+    let empty_placeholders = BTreeMap::new();
+    let payload = ActionPayload {
+        action_param: &reducer.action,
+        action_type: &action,
+        static_fields: &fields,
+        dynamic_placeholders: &empty_placeholders,
+    };
+    *update = if fields.is_empty() {
+        match super::expression::parse_with_payload(selected, Some(&reducer.state), &payload) {
+            Ok(expr) => StateUpdate::Reduce(expr),
+            Err(expr_err) => {
+                // Fall back to structured updater only when action payload is unused.
+                super::captured(selected, Some(reducer.state.as_str())).map_err(|_| expr_err)?
+            }
+        }
+    } else {
+        let expr = super::expression::parse_with_payload(selected, Some(&reducer.state), &payload)?;
+        match expr {
+            StateExpression::Literal { value } => StateUpdate::Set(value),
+            other => StateUpdate::Reduce(other),
+        }
+    };
     Ok(())
 }
 
-/// Rewrites every dispatch event to the reducer branch it selects.
+fn lower_item_click(spec: &mut ItemClickSpec, reducer: &Reducer<'_>) -> Result<(), Diagnostic> {
+    let ItemClickUpdate::DispatchPayload {
+        action_type,
+        static_fields,
+        item_fields,
+    } = &spec.update
+    else {
+        return Ok(());
+    };
+    let function = reducer.function;
+    let body = function
+        .body
+        .as_ref()
+        .ok_or_else(|| err(function, "reducer body required"))?;
+    let selected = select(&body.statements, reducer, action_type)?
+        .ok_or_else(|| err(function, "dispatched item action has no reducer return"))?;
+    let mut dynamic_placeholders = BTreeMap::new();
+    let mut placeholders = BTreeMap::new();
+    for (index, (field, path)) in item_fields.iter().enumerate() {
+        let synthetic = format!("__meari_item_field_{index}");
+        dynamic_placeholders.insert(field.clone(), synthetic.clone());
+        placeholders.insert(synthetic, path.clone());
+    }
+    let payload = ActionPayload {
+        action_param: &reducer.action,
+        action_type,
+        static_fields,
+        dynamic_placeholders: &dynamic_placeholders,
+    };
+    let expression =
+        super::expression::parse_with_payload(selected, Some(&reducer.state), &payload)?;
+    spec.update = match &expression {
+        StateExpression::State { name } if placeholders.contains_key(name) => {
+            ItemClickUpdate::SetField {
+                path: placeholders[name].clone(),
+            }
+        }
+        _ => ItemClickUpdate::StateTemplate {
+            uses_previous: expression_uses_previous(&expression),
+            expression,
+            placeholders,
+        },
+    };
+    Ok(())
+}
+
+fn expression_uses_previous(expr: &StateExpression) -> bool {
+    match expr {
+        StateExpression::Previous => true,
+        StateExpression::Unary { argument, .. } => expression_uses_previous(argument),
+        StateExpression::Binary { left, right, .. } => {
+            expression_uses_previous(left) || expression_uses_previous(right)
+        }
+        StateExpression::Conditional {
+            test,
+            consequent,
+            alternate,
+        } => {
+            expression_uses_previous(test)
+                || expression_uses_previous(consequent)
+                || expression_uses_previous(alternate)
+        }
+        StateExpression::Literal { .. } | StateExpression::State { .. } => false,
+    }
+}
+
+/// Rewrites every dispatch event (including item clicks and state-event carriers)
+/// to the reducer branch it selects.
 pub(in super::super) fn resolve(
     node: &mut Node,
     reducers: &BTreeMap<String, Reducer<'_>>,
     dispatchers: &BTreeMap<String, String>,
 ) -> Result<(), Diagnostic> {
-    let mut convert = |value: &mut Value| -> Result<(), Diagnostic> {
-        if let Value::Event(event) = value
-            && let Some(reducer) = dispatchers
-                .get(&event.setter)
-                .and_then(|name| reducers.get(name))
-        {
-            lower(&mut event.update, reducer)?;
-        }
-        Ok(())
-    };
     fn walk(
         node: &mut Node,
-        convert: &mut dyn FnMut(&mut Value) -> Result<(), Diagnostic>,
+        reducers: &BTreeMap<String, Reducer<'_>>,
+        dispatchers: &BTreeMap<String, String>,
     ) -> Result<(), Diagnostic> {
+        let find_reducer =
+            |setter: &str| dispatchers.get(setter).and_then(|name| reducers.get(name));
         match &mut node.kind {
-            NodeKind::Text(Value::Repeat(repeat)) => walk(&mut repeat.template, convert),
-            NodeKind::Text(Value::NodeSlot(NodeSlot::Content(nodes))) => {
-                nodes.iter_mut().try_for_each(|child| walk(child, convert))
+            NodeKind::Text(Value::Repeat(repeat)) => {
+                walk(&mut repeat.template, reducers, dispatchers)
             }
-            NodeKind::Text(value) => convert(value),
+            NodeKind::Text(Value::NodeSlot(NodeSlot::Content(nodes))) => nodes
+                .iter_mut()
+                .try_for_each(|c| walk(c, reducers, dispatchers)),
+            NodeKind::Text(Value::Event(event)) => {
+                if let Some(reducer) = find_reducer(&event.setter) {
+                    lower(&mut event.update, reducer)?;
+                }
+                Ok(())
+            }
+            NodeKind::Text(_) => Ok(()),
             NodeKind::Element {
                 attributes,
                 children,
                 ..
             } => {
                 for attribute in attributes {
-                    convert(&mut attribute.value)?;
-                    if let Value::NodeSlot(NodeSlot::Content(nodes)) = &mut attribute.value {
+                    if let Value::Event(event) = &mut attribute.value
+                        && let Some(reducer) = find_reducer(&event.setter)
+                    {
+                        lower(&mut event.update, reducer)?;
+                    } else if attribute.name == ITEM_CLICK_ATTRIBUTE
+                        && let Value::String(raw) = &mut attribute.value
+                    {
+                        let mut spec = ItemClickSpec::decode(raw)
+                            .map_err(|msg| Diagnostic::unsupported(node.span, msg))?;
+                        if let Some(reducer) = find_reducer(&spec.setter) {
+                            lower_item_click(&mut spec, reducer)?;
+                            *raw = spec.encode();
+                        }
+                    } else if attribute.name.starts_with(STATE_EVENT_PREFIX)
+                        && let Value::String(raw) = &mut attribute.value
+                    {
+                        let mut event: StateEvent = serde_json::from_str(raw)
+                            .map_err(|e| Diagnostic::unsupported(node.span, e.to_string()))?;
+                        if let Some(reducer) = find_reducer(&event.setter) {
+                            lower(&mut event.update, reducer)?;
+                            *raw = serde_json::to_string(&event).unwrap();
+                        }
+                    } else if let Value::NodeSlot(NodeSlot::Content(nodes)) = &mut attribute.value {
                         nodes
                             .iter_mut()
-                            .try_for_each(|child| walk(child, convert))?;
+                            .try_for_each(|c| walk(c, reducers, dispatchers))?;
                     }
                 }
                 children
                     .iter_mut()
-                    .try_for_each(|child| walk(child, convert))
+                    .try_for_each(|c| walk(c, reducers, dispatchers))
             }
         }
     }
-    walk(node, &mut convert)
+    walk(node, reducers, dispatchers)
 }

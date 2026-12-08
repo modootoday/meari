@@ -52,12 +52,18 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             draw_text_context: RefCell::new(DrawTextContext::default()),
             selection_ranges,
             custom_widget_scenes,
+            custom_paint_lookup: None,
         }
     }
 
     pub(crate) fn observe(&mut self, observer: crate::surface_observation::Shared) {
         self.layer_manager.observe(observer.clone());
         self.surface_observer = Some(observer);
+    }
+
+    pub(crate) fn set_custom_paint_registry(&mut self, registry: &'a crate::CustomPaintRegistry) {
+        self.custom_paint_lookup =
+            crate::custom_paint::compositor::SurfaceLookup::from_registry(registry);
     }
 
     /// Draw the current tree to current render surface

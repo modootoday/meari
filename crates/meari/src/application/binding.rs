@@ -58,16 +58,32 @@ pub fn bind_with_scope(
                     let Value::CallbackReference(reference) = &props[&handler.prop] else {
                         unreachable!("validated callback binding");
                     };
+                    let captured_text = match &handler.capture_prop {
+                        None => None,
+                        Some(name) if handler.capture_path.is_empty() => {
+                            let Value::String(value) = &props[name] else {
+                                unreachable!("validated string capture binding");
+                            };
+                            Some(value.clone())
+                        }
+                        Some(name) => {
+                            let resolved = crate::domain::member_value::MemberValue {
+                                root: Box::new(props[name].clone()),
+                                path: handler.capture_path.clone(),
+                            }
+                            .bound()?
+                            .ok_or("captured callback member was not bound")?;
+                            let Value::String(value) = resolved else {
+                                return Err("captured callback member must be a string".into());
+                            };
+                            Some(value)
+                        }
+                    };
                     *value = Value::BoundCallback(crate::domain::host_callbacks::BoundCallback {
                         reference: reference.clone(),
                         source: handler.source,
                         span: handler.span,
-                        captured_text: handler.capture_prop.as_ref().map(|name| {
-                            let Value::String(value) = &props[name] else {
-                                unreachable!("validated string capture binding");
-                            };
-                            value.clone()
-                        }),
+                        captured_text,
                     });
                 }
                 Value::Prop(name) => *value = props[name].clone(),
@@ -111,7 +127,24 @@ pub fn bind_with_scope(
                 children,
                 ..
             } => {
-                for attribute in attributes {
+                let mut resolved_classes = Vec::new();
+                let mut remove_indices = Vec::new();
+                for (index, attribute) in attributes.iter_mut().enumerate() {
+                    if attribute.name == super::carriers::CLASS_CONDITION_ATTRIBUTE
+                        && let Value::String(raw) = &mut attribute.value
+                    {
+                        let mut cond = super::carriers::ClassCondition::decode(raw)?;
+                        cond.test.bind_props(props)?;
+                        if !cond.test.is_unresolved() && !cond.test.contains_state() {
+                            if let Some(chosen) = cond.evaluate_if_ready(&BTreeMap::new())? {
+                                resolved_classes.push(chosen.to_owned());
+                            }
+                            remove_indices.push(index);
+                        } else {
+                            *raw = cond.encode();
+                        }
+                        continue;
+                    }
                     resolve(&mut attribute.value)?;
                     if let Value::NodeSlot(crate::domain::node_slots::NodeSlot::Content(nodes)) =
                         &mut attribute.value
@@ -120,6 +153,12 @@ pub fn bind_with_scope(
                             visit(child, props, scope, depth + 1, count)?;
                         }
                     }
+                }
+                for index in remove_indices.into_iter().rev() {
+                    attributes.remove(index);
+                }
+                for cls in resolved_classes {
+                    super::carriers::merge_class_attribute(attributes, &cls);
                 }
                 for child in children {
                     visit(child, props, scope, depth + 1, count)?;

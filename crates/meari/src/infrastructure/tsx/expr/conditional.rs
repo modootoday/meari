@@ -1,12 +1,15 @@
 //! JSX `&&` and `? :` conditional rendering lowered to `hidden` predicates.
-use super::{bool_expression, element, err};
+use super::super::{err, jsx};
+use super::bool_expression;
 use crate::domain::{Attribute, Diagnostic, Node, NodeKind, Value};
 use oxc_ast::ast::*;
 
 /// `{cond && <El/>}` lowers to `<El hidden={!cond}/>`: the node stays mounted and the
 /// UA/preflight `[hidden]` rule removes it from layout in both renderers.
 /// `{cond ? <A/> : <B/>}` lowers to `<A hidden={!cond}/><B hidden={!!cond}/>`.
-pub(super) fn nodes(expression: Option<&Expression<'_>>) -> Result<Option<Vec<Node>>, Diagnostic> {
+pub(in super::super) fn nodes(
+    expression: Option<&Expression<'_>>,
+) -> Result<Option<Vec<Node>>, Diagnostic> {
     match expression {
         Some(Expression::ConditionalExpression(ternary)) => {
             let branch = |value: &'_ Expression<'_>| match unwrap(value) {
@@ -33,8 +36,12 @@ pub(super) fn nodes(expression: Option<&Expression<'_>>) -> Result<Option<Vec<No
                 unreachable!()
             };
             Ok(Some(vec![
-                hide(element(when)?, condition, unwrap(&ternary.consequent))?,
-                hide(element(otherwise)?, negated, unwrap(&ternary.alternate))?,
+                hide(jsx::element(when)?, condition, unwrap(&ternary.consequent))?,
+                hide(
+                    jsx::element(otherwise)?,
+                    negated,
+                    unwrap(&ternary.alternate),
+                )?,
             ]))
         }
         other => Ok(node(other)?.map(|node| vec![node])),
@@ -92,5 +99,5 @@ fn node(expression: Option<&Expression<'_>>) -> Result<Option<Node>, Diagnostic>
         ));
     }
     let condition = bool_expression::parse(&logical.left)?;
-    Ok(Some(hide(element(jsx)?, condition, right)?))
+    Ok(Some(hide(jsx::element(jsx)?, condition, right)?))
 }

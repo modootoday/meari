@@ -84,3 +84,51 @@ fn parse_tolerance(text: String) -> Result<(f64, String), String> {
         _ => Err("tolerance file needs max_ratio= and reason=".into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_wave2_supported_fixtures_with_default_tolerance() {
+        let loaded = load().expect("load fixtures");
+        let expected = [
+            "inline-canvas-container",
+            "react-controlled-form-inputs",
+            "react-object-list-map",
+            "react-use-context",
+            "react-use-reducer-payload",
+        ];
+        for name in expected {
+            let fixture = loaded
+                .iter()
+                .find(|fixture| fixture.name == name)
+                .unwrap_or_else(|| panic!("missing supported fixture {name}"));
+            assert!(fixture.kind == Kind::Supported, "{name} must be supported");
+            assert!(
+                fixture.tolerance.is_none(),
+                "{name} must start with default tolerance"
+            );
+            assert!(!fixture.source.trim().is_empty(), "{name} source is empty");
+        }
+        let chrome_gap = loaded
+            .iter()
+            .find(|fixture| fixture.name == "react-native-form-chrome")
+            .expect("missing react-native-form-chrome gap fixture");
+        assert!(chrome_gap.kind == Kind::Gap);
+        assert!(chrome_gap.tolerance.is_none());
+        assert!(!chrome_gap.source.trim().is_empty());
+    }
+
+    #[test]
+    fn inline_canvas_container_parses_cleanly() {
+        let loaded = load().expect("load fixtures");
+        let fixture = loaded
+            .iter()
+            .find(|fixture| fixture.name == "inline-canvas-container")
+            .expect("inline-canvas-container fixture");
+        let component = meari::parse(&fixture.source, meari::application::Language::Tsx)
+            .expect("inline-canvas-container should parse cleanly");
+        assert_eq!(component.name, "Fixture");
+    }
+}

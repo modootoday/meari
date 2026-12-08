@@ -1,4 +1,5 @@
 //! Prepared lowering for typed boolean props; unrelated JavaScript remains diagnostic.
+use super::super::{err, location};
 use crate::domain::{
     Diagnostic,
     bool_expression::{
@@ -9,7 +10,7 @@ use crate::domain::{
 use oxc_ast::ast::Expression;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 
-pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagnostic> {
+pub(in super::super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagnostic> {
     fn visit(
         expression: &Expression<'_>,
         depth: usize,
@@ -21,7 +22,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
             1
         };
         if depth > 64 || *steps > 8192 {
-            return Err(super::err(
+            return Err(err(
                 expression,
                 "boolean expression exceeds depth/node budget",
             ));
@@ -40,7 +41,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
             }
             Expression::StaticMemberExpression(_) => match super::value(expression)? {
                 crate::domain::Value::Member(member) => Kind::Member(member),
-                _ => return Err(super::err(expression, "record predicate member required")),
+                _ => return Err(err(expression, "record predicate member required")),
             },
             Expression::UnaryExpression(value) if value.operator == UnaryOperator::LogicalNot => {
                 Kind::Not(Box::new(visit(&value.argument, depth + 1, steps)?))
@@ -52,7 +53,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
                     LogicalOperator::And => Kind::And(left, right),
                     LogicalOperator::Or => Kind::Or(left, right),
                     _ => {
-                        return Err(super::err(
+                        return Err(err(
                             expression,
                             "nullish predicate requires an explicit nullable type",
                         ));
@@ -61,7 +62,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
             }
             Expression::BinaryExpression(value) => {
                 if depth >= 64 {
-                    return Err(super::err(
+                    return Err(err(
                         expression,
                         "boolean expression exceeds depth/node budget",
                     ));
@@ -72,7 +73,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
                     BinaryOperator::StrictEquality => Kind::Equal(left, right),
                     BinaryOperator::StrictInequality => Kind::NotEqual(left, right),
                     _ => {
-                        return Err(super::err(
+                        return Err(err(
                             expression,
                             "typed scalar comparison requires === or !== without coercion",
                         ));
@@ -80,7 +81,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
                 }
             }
             _ => {
-                return Err(super::err(
+                return Err(err(
                     expression,
                     "predicate supports boolean literals, props members, !, && and ||",
                 ));
@@ -88,7 +89,7 @@ pub(super) fn parse(expression: &Expression<'_>) -> Result<BoolExpression, Diagn
         };
         Ok(BoolExpression {
             kind,
-            span: super::location(expression),
+            span: location(expression),
         })
     }
     visit(expression, 0, &mut 0)
@@ -106,10 +107,10 @@ fn scalar(expression: &Expression<'_>) -> Result<ScalarExpression, Diagnostic> {
         }
         Expression::StaticMemberExpression(_) => match super::value(expression)? {
             crate::domain::Value::Member(member) => Scalar::Member(member),
-            _ => return Err(super::err(expression, "record comparison member required")),
+            _ => return Err(err(expression, "record comparison member required")),
         },
         _ => {
-            return Err(super::err(
+            return Err(err(
                 expression,
                 "comparison operand requires a string/boolean literal or plain props member",
             ));
@@ -117,6 +118,6 @@ fn scalar(expression: &Expression<'_>) -> Result<ScalarExpression, Diagnostic> {
     };
     Ok(ScalarExpression {
         kind,
-        span: super::location(expression),
+        span: location(expression),
     })
 }

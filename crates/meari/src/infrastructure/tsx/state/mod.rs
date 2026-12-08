@@ -242,7 +242,7 @@ pub(super) fn setter_call(call: &CallExpression<'_>) -> Result<StateEvent, Diagn
 }
 
 pub(super) fn resolve(root: &mut Node, states: &[StateBinding]) {
-    let resolve = |value: &mut Value| {
+    let resolve_val = |value: &mut Value| {
         if let Value::Id(name) = value
             && states.iter().any(|binding| binding.name == *name)
         {
@@ -251,11 +251,11 @@ pub(super) fn resolve(root: &mut Node, states: &[StateBinding]) {
     };
     match &mut root.kind {
         NodeKind::Text(Value::Repeat(repeat)) => {
-            resolve(&mut repeat.source);
+            resolve_val(&mut repeat.source);
             self::resolve(&mut repeat.template, states)
         }
         NodeKind::Text(value) => {
-            resolve(value);
+            resolve_val(value);
             if let Value::NodeSlot(crate::domain::node_slots::NodeSlot::Content(nodes)) = value {
                 for child in nodes {
                     self::resolve(child, states);
@@ -263,12 +263,27 @@ pub(super) fn resolve(root: &mut Node, states: &[StateBinding]) {
             }
         }
         NodeKind::Element {
+            tag,
             attributes,
             children,
-            ..
         } => {
+            let is_range = matches!(tag.as_str(), "input" | "Input")
+                && attributes
+                    .iter()
+                    .any(|attr| attr.name == "type" && attr.value == Value::String("range".into()));
             for attribute in attributes {
-                resolve(&mut attribute.value);
+                resolve_val(&mut attribute.value);
+                if is_range
+                    && let Value::Input(binding) = &mut attribute.value
+                    && binding.kind == crate::domain::input_event::InputKind::Text
+                    && states.iter().any(|state| {
+                        state.setter == binding.setter
+                            && state.initial.kind()
+                                == crate::domain::component_state::StateType::Number
+                    })
+                {
+                    binding.kind = crate::domain::input_event::InputKind::Range;
+                }
                 if let Value::NodeSlot(crate::domain::node_slots::NodeSlot::Content(nodes)) =
                     &mut attribute.value
                 {

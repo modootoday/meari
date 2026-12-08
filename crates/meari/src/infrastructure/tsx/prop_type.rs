@@ -49,9 +49,9 @@ pub(super) fn parse(kind: &TSType<'_>, depth: usize) -> Result<PropType, Diagnos
                 .map_err(|message| super::err(record.as_ref(), &message))?;
             Ok(kind)
         }
-        TSType::TSFunctionType(function) => {
-            Ok(PropType::Callback(super::callbacks::signature(function)?))
-        }
+        TSType::TSFunctionType(function) => Ok(PropType::Callback(
+            super::events::callbacks::signature(function)?,
+        )),
         TSType::TSArrayType(array) => Ok(PropType::Array(Box::new(parse(
             &array.element_type,
             depth + 1,

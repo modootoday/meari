@@ -84,6 +84,7 @@ impl InteractiveDocument {
             }
         }
         self.elements = next.elements;
+        self.refs = next.refs;
         let viewport = self.renderer.document.get_viewport();
         let (width, height) = viewport.logical_size();
         self.viewport.width = width.round().max(1.0) as u32;

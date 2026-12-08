@@ -26,6 +26,7 @@ pub struct InteractiveDocument {
     pub checked_values: BTreeMap<String, bool>,
     pub(super) disclosure_values: BTreeMap<String, bool>,
     pub(super) elements: Vec<Element>,
+    pub(super) refs: BTreeMap<String, String>,
     pub(super) responsive: Option<meari::application::responsive::ResponsiveSession>,
     pub(super) media_bindings:
         Option<meari::application::component_state::media::MediaStateBindings>,
@@ -41,6 +42,7 @@ pub struct InteractiveDocument {
     pub(super) application: Option<meari::application::app_bundle::ApplicationDefinition>,
     pub(super) application_generation: u64,
     pub(super) application_definition_revision: u64,
+    interaction: ui_events::InteractionState,
 }
 
 struct QueuedHandler<'a> {
@@ -56,3 +58,7 @@ mod construction;
 mod requests;
 pub(super) use self::requests::*;
 mod ui_events;
+pub use self::ui_events::{
+    EventScope, InteractiveEvent, InteractiveEventContext, InteractiveTarget, convert_button,
+    convert_buttons, convert_modifiers, pointer_id_to_i64,
+};

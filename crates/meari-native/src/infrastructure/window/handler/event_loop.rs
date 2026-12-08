@@ -155,9 +155,12 @@ impl ApplicationHandler for Application {
             event,
             WindowEvent::Focused(true) | WindowEvent::PointerButton { .. }
         );
-        if !self.handle_text_or_ime_window_event(id, &event) {
+        if !self.handle_file_drop_window_event(event_loop, id, &event)
+            && !self.handle_text_or_ime_window_event(id, &event)
+        {
             self.inner.window_event(event_loop, id, event);
         }
+        self.sync_cursor_for_window(id);
         if size_changed {
             self.observe_host_geometry(id);
             self.note_resize_for_accessibility(id);

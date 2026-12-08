@@ -28,6 +28,8 @@ mod actions;
 mod driver;
 mod input;
 pub use actions::NativeWindowActions;
+pub use input::cursor::{apply_cursor_kind, map_cursor_kind};
+pub use input::file_drop::normalize_dropped_paths;
 mod forwarding;
 mod lifecycle;
 mod parent;
