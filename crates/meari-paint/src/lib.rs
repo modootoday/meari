@@ -4,10 +4,12 @@
 
 #![allow(clippy::collapsible_if)]
 
+pub mod backdrop_filter;
 mod checked_recording;
 mod color;
 pub mod custom_paint;
 mod surface_observation;
+pub use backdrop_filter::BackdropFilterSpec;
 pub use checked_recording::prepare_scene_checked;
 pub use checked_recording::prepare_scene_observed;
 pub use custom_paint::{

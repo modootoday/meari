@@ -5,11 +5,13 @@ mod groups;
 pub mod icons;
 pub mod markup;
 pub mod media;
+pub mod overlays;
 pub mod screen;
 pub(crate) mod state_program;
 #[cfg(any(feature = "window", test))]
 pub(crate) mod surface_slot;
 pub(crate) mod toggles;
+pub mod virtual_list;
 pub mod window_actions;
 pub mod window_lifecycle;
 

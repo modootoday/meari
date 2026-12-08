@@ -182,3 +182,98 @@ pub trait FileDropSupport {
         path: &std::path::Path,
     ) -> Result<std::path::PathBuf, PlatformPortError>;
 }
+
+/// Keyboard shortcut accelerator attached to a native menu item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuAccelerator {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+    pub key: String,
+}
+
+/// Kind and state of a native menu bar or context menu item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuItemKind {
+    Action,
+    Checkbox { checked: bool },
+    Separator,
+    Submenu(Vec<MenuItemSpec>),
+}
+
+/// Portable specification for one native menu entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItemSpec {
+    pub id: String,
+    pub label: String,
+    pub kind: MenuItemKind,
+    pub enabled: bool,
+    pub accelerator: Option<MenuAccelerator>,
+}
+
+/// Top-level native menu bar or popup context menu specification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuSpec {
+    pub id: String,
+    pub items: Vec<MenuItemSpec>,
+}
+
+/// Menu activation or toggle event emitted by a native menu host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuEvent {
+    pub menu_id: String,
+    pub item_id: String,
+    pub window_id: Option<u64>,
+    pub checked: Option<bool>,
+}
+
+/// OS native menu bar and context menu port.
+pub trait NativeMenuPort {
+    fn set_menubar(&mut self, window_id: u64, spec: &MenuSpec) -> Result<(), PlatformPortError>;
+    fn show_context_menu(
+        &mut self,
+        window_id: u64,
+        x: i32,
+        y: i32,
+        spec: &MenuSpec,
+    ) -> Result<(), PlatformPortError>;
+    fn poll_menu_event(&mut self) -> Result<Option<MenuEvent>, PlatformPortError>;
+}
+
+/// Ownership relationship for native windows managed by a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOwnership {
+    Root,
+    OwnedBy(u64),
+}
+
+/// Descriptor used to request creation of a secondary native window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondaryWindowDescriptor {
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub resizable: bool,
+    pub ownership: WindowOwnership,
+}
+
+/// Lifecycle events emitted across root and secondary native windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiWindowEvent {
+    Opened { window_id: u64 },
+    Focused { window_id: u64 },
+    CloseRequested { window_id: u64 },
+    Closed { window_id: u64 },
+}
+
+/// OS multi-window creation, focus, close, and enumeration port.
+pub trait MultiWindowPort {
+    fn create_window(
+        &mut self,
+        descriptor: &SecondaryWindowDescriptor,
+    ) -> Result<u64, PlatformPortError>;
+    fn focus_window(&mut self, window_id: u64) -> Result<(), PlatformPortError>;
+    fn close_window(&mut self, window_id: u64) -> Result<(), PlatformPortError>;
+    fn list_windows(&self) -> Result<Vec<(u64, WindowOwnership)>, PlatformPortError>;
+}

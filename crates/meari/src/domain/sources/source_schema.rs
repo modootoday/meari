@@ -24,6 +24,22 @@ enum Hook {
     Context {
         name: String,
     },
+    Effect {
+        name: String,
+    },
+    Memo {
+        name: String,
+    },
+    Callback {
+        name: String,
+    },
+    #[serde(rename = "custom-hook")]
+    Custom {
+        name: String,
+    },
+    ForwardRef {
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -72,6 +88,31 @@ impl SourceSchema {
                     name: consumer.binding.clone(),
                 });
             }
+            for effect in &component.effects {
+                result.push(Hook::Effect {
+                    name: effect.id.clone(),
+                });
+            }
+            for memo in &component.memos {
+                result.push(Hook::Memo {
+                    name: memo.name.clone(),
+                });
+            }
+            for callback in &component.callbacks {
+                result.push(Hook::Callback {
+                    name: callback.name.clone(),
+                });
+            }
+            for custom_hook in &component.custom_hooks {
+                result.push(Hook::Custom {
+                    name: custom_hook.name.clone(),
+                });
+            }
+            for handle in &component.forward_refs {
+                result.push(Hook::ForwardRef {
+                    name: handle.ref_name.clone(),
+                });
+            }
             result
         } else {
             component
@@ -82,6 +123,11 @@ impl SourceSchema {
                     HookSlot::State(name) => state_hook(name),
                     HookSlot::Ref(name) => Ok(Hook::Ref { name: name.clone() }),
                     HookSlot::Context(name) => Ok(Hook::Context { name: name.clone() }),
+                    HookSlot::Effect(name) => Ok(Hook::Effect { name: name.clone() }),
+                    HookSlot::Memo(name) => Ok(Hook::Memo { name: name.clone() }),
+                    HookSlot::Callback(name) => Ok(Hook::Callback { name: name.clone() }),
+                    HookSlot::CustomHook(name) => Ok(Hook::Custom { name: name.clone() }),
+                    HookSlot::ForwardRef(name) => Ok(Hook::ForwardRef { name: name.clone() }),
                 })
                 .collect::<Result<Vec<_>, String>>()?
         };

@@ -9,6 +9,11 @@ pub enum HookSlot {
     State(String),
     Ref(String),
     Context(String),
+    Effect(String),
+    Memo(String),
+    Callback(String),
+    CustomHook(String),
+    ForwardRef(String),
 }
 
 pub fn ids(root: &Node) -> BTreeSet<String> {

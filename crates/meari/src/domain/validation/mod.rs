@@ -186,13 +186,96 @@ pub fn validate(component: &Component) -> Result<(), Diagnostic> {
             }
         }
     }
+    let mut effect_ids = HashSet::new();
+    for effect in &component.effects {
+        effect
+            .validate()
+            .map_err(|message| Diagnostic::unsupported(effect.span, message))?;
+        if !effect_ids.insert(&effect.id) {
+            return Err(Diagnostic::unsupported(
+                effect.span,
+                "duplicate effect node identifier",
+            ));
+        }
+    }
+    for memo in &component.memos {
+        memo.validate()
+            .map_err(|message| Diagnostic::unsupported(memo.span, message))?;
+        if ["props", "useMemo", "useState", "useId", "Props"].contains(&memo.name.as_str())
+            || memo.name == component.name
+            || state_names.contains(&memo.name)
+            || !hook_names.insert(&memo.name)
+        {
+            return Err(Diagnostic::unsupported(
+                memo.span,
+                "invalid or colliding memo binding",
+            ));
+        }
+    }
+    for callback in &component.callbacks {
+        callback
+            .validate()
+            .map_err(|message| Diagnostic::unsupported(callback.span, message))?;
+        if ["props", "useCallback", "useState", "useId", "Props"].contains(&callback.name.as_str())
+            || callback.name == component.name
+            || state_names.contains(&callback.name)
+            || !hook_names.insert(&callback.name)
+        {
+            return Err(Diagnostic::unsupported(
+                callback.span,
+                "invalid or colliding callback binding",
+            ));
+        }
+    }
+    for custom_hook in &component.custom_hooks {
+        custom_hook
+            .validate()
+            .map_err(|message| Diagnostic::unsupported(custom_hook.span, message))?;
+        if custom_hook.name == component.name
+            || state_names.contains(&custom_hook.name)
+            || !hook_names.insert(&custom_hook.name)
+        {
+            return Err(Diagnostic::unsupported(
+                custom_hook.span,
+                "invalid or colliding custom hook binding",
+            ));
+        }
+    }
+    let mut forward_ref_names = HashSet::new();
+    for handle in &component.forward_refs {
+        handle
+            .validate()
+            .map_err(|message| Diagnostic::unsupported(handle.span, message))?;
+        if !forward_ref_names.insert(&handle.ref_name) {
+            return Err(Diagnostic::unsupported(
+                handle.span,
+                "duplicate forwardRef handle name",
+            ));
+        }
+    }
+    let mut boundary_ids = HashSet::new();
+    for boundary in &component.error_boundaries {
+        boundary
+            .validate()
+            .map_err(|message| Diagnostic::unsupported(boundary.span, message))?;
+        if !boundary_ids.insert(&boundary.id) {
+            return Err(Diagnostic::unsupported(
+                boundary.span,
+                "duplicate error boundary identifier",
+            ));
+        }
+    }
     let ids = crate::domain::hooks::ids(&component.root);
-    let has_other_hooks = !component.states.is_empty()
-        || !component.refs.is_empty()
-        || !component.contexts.is_empty();
+    let has_extended_hooks = !component.refs.is_empty()
+        || !component.contexts.is_empty()
+        || !component.effects.is_empty()
+        || !component.memos.is_empty()
+        || !component.callbacks.is_empty()
+        || !component.custom_hooks.is_empty()
+        || !component.forward_refs.is_empty();
+    let has_other_hooks = !component.states.is_empty() || has_extended_hooks;
     if !component.hook_order.is_empty()
-        && component.refs.is_empty()
-        && component.contexts.is_empty()
+        && !has_extended_hooks
         && (component.states.is_empty() || ids.is_empty())
     {
         return Err(err(
@@ -204,6 +287,11 @@ pub fn validate(component: &Component) -> Result<(), Diagnostic> {
         let mut ordered_states = Vec::new();
         let mut ordered_refs = Vec::new();
         let mut ordered_contexts = Vec::new();
+        let mut ordered_effects = Vec::new();
+        let mut ordered_memos = Vec::new();
+        let mut ordered_callbacks = Vec::new();
+        let mut ordered_custom_hooks = Vec::new();
+        let mut ordered_forward_refs = Vec::new();
         for hook in &component.hook_order {
             match hook {
                 crate::domain::hooks::HookSlot::Id(name) => {
@@ -214,15 +302,32 @@ pub fn validate(component: &Component) -> Result<(), Diagnostic> {
                 crate::domain::hooks::HookSlot::State(name) => ordered_states.push(name),
                 crate::domain::hooks::HookSlot::Ref(name) => ordered_refs.push(name),
                 crate::domain::hooks::HookSlot::Context(name) => ordered_contexts.push(name),
+                crate::domain::hooks::HookSlot::Effect(name) => ordered_effects.push(name),
+                crate::domain::hooks::HookSlot::Memo(name) => ordered_memos.push(name),
+                crate::domain::hooks::HookSlot::Callback(name) => ordered_callbacks.push(name),
+                crate::domain::hooks::HookSlot::CustomHook(name) => ordered_custom_hooks.push(name),
+                crate::domain::hooks::HookSlot::ForwardRef(name) => ordered_forward_refs.push(name),
             }
         }
         let expected_states: Vec<_> = component.states.iter().map(|s| &s.name).collect();
         let expected_refs: Vec<_> = component.refs.iter().map(|r| &r.name).collect();
         let expected_contexts: Vec<_> = component.contexts.iter().map(|c| &c.binding).collect();
+        let expected_effects: Vec<_> = component.effects.iter().map(|e| &e.id).collect();
+        let expected_memos: Vec<_> = component.memos.iter().map(|m| &m.name).collect();
+        let expected_callbacks: Vec<_> = component.callbacks.iter().map(|c| &c.name).collect();
+        let expected_custom_hooks: Vec<_> =
+            component.custom_hooks.iter().map(|h| &h.name).collect();
+        let expected_forward_refs: Vec<_> =
+            component.forward_refs.iter().map(|f| &f.ref_name).collect();
         if ordered_ids != ids
             || ordered_states != expected_states
             || ordered_refs != expected_refs
             || ordered_contexts != expected_contexts
+            || ordered_effects != expected_effects
+            || ordered_memos != expected_memos
+            || ordered_callbacks != expected_callbacks
+            || ordered_custom_hooks != expected_custom_hooks
+            || ordered_forward_refs != expected_forward_refs
         {
             return Err(err(
                 "hook order must cover each ID and state declaration exactly once",

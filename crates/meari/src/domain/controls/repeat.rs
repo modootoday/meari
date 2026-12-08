@@ -237,7 +237,14 @@ impl Repeat {
         scoped.root = self.template.clone();
         substitute_local(&mut scoped.root, &self.item, &Value::Prop(local_name));
         let ids = super::super::hooks::ids(&scoped.root);
-        if (scoped.states.is_empty() && scoped.refs.is_empty() && scoped.contexts.is_empty())
+        if (scoped.states.is_empty()
+            && scoped.refs.is_empty()
+            && scoped.contexts.is_empty()
+            && scoped.effects.is_empty()
+            && scoped.memos.is_empty()
+            && scoped.callbacks.is_empty()
+            && scoped.custom_hooks.is_empty()
+            && scoped.forward_refs.is_empty())
             || ids.is_empty()
         {
             scoped.hook_order.clear();
@@ -246,7 +253,12 @@ impl Repeat {
                 super::super::hooks::HookSlot::Id(name) => ids.contains(name),
                 super::super::hooks::HookSlot::State(_)
                 | super::super::hooks::HookSlot::Ref(_)
-                | super::super::hooks::HookSlot::Context(_) => true,
+                | super::super::hooks::HookSlot::Context(_)
+                | super::super::hooks::HookSlot::Effect(_)
+                | super::super::hooks::HookSlot::Memo(_)
+                | super::super::hooks::HookSlot::Callback(_)
+                | super::super::hooks::HookSlot::CustomHook(_)
+                | super::super::hooks::HookSlot::ForwardRef(_) => true,
             });
         }
         super::super::validation::validate(&scoped)

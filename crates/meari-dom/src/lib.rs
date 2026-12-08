@@ -94,11 +94,17 @@ pub use resolved_style::{
 };
 pub use stylo_to_kurbo::resolve_2d_transform;
 
+pub mod animation_timeline;
+pub use animation_timeline::{AnimationStepResult, AnimationTimeline};
+
 pub mod computed_snapshot;
 pub use computed_snapshot::{
     ComputedNodeSnapshot, ComputedTreeSnapshot, CornerRadii, EdgeSizes, FlexGridSnapshot,
     LayoutRect, RgbaColor, TransformMatrix2D, TypographySnapshot,
 };
+
+pub mod container_query;
+pub use container_query::{ContainerQueryEnv, ContainerType};
 
 pub mod net;
 pub mod util;
