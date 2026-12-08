@@ -3,6 +3,7 @@
 use meari_native::{
     application::Renderer, domain::Viewport, infrastructure::engine::NativeRenderer,
 };
+use meari_platform::PlatformHost as _;
 
 const VIEWPORT: Viewport = Viewport {
     width: 480,
@@ -34,13 +35,19 @@ fn auto_width_input_matches_chromium_and_does_not_flex_shrink() {
     if !installed("Noto Sans") {
         return; // the Chrome-measured widths below are for Noto Sans
     }
-    // Chrome 2026-10-30: content 229px (Noto Sans 16px) + 24px padding + 2px border.
+    // Chrome 2026-10-30 (Noto Sans 16px) + 24px padding + 2px border:
+    // Linux/OS2 = 229 + 26 = 255, Windows/DirectWrite = 216 + 26 = 242, macOS = 178 + 26 = 204.
+    let expected = match meari_platform::current().avg_char_width_source() {
+        meari_platform::AvgCharWidthSource::Os2XAvgCharWidth => 255.0,
+        meari_platform::AvgCharWidthSource::XGlyphAdvance => 242.0,
+        meari_platform::AvgCharWidthSource::XGlyphAdvanceAscentMax => 204.0,
+    };
     let engine = layout(
         "<div style='display:flex;width:300px'><input id=a value=focus>\
          <button style='width:200px'>b</button></div><input id=b>",
     );
-    assert_eq!(engine.bounds("a").unwrap().width, 255.0);
-    assert_eq!(engine.bounds("b").unwrap().width, 255.0);
+    assert_eq!(engine.bounds("a").unwrap().width, expected);
+    assert_eq!(engine.bounds("b").unwrap().width, expected);
 }
 
 #[test]

@@ -9,6 +9,11 @@ use serde::{Deserialize, Serialize};
 pub enum InputKind {
     Text,
     Checked,
+    Select,
+    Textarea,
+    Number,
+    Range,
+    Color,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +26,7 @@ pub enum InputKind {
 pub enum InputPayload {
     Text(String),
     Checked(bool),
+    Number(serde_json::Number),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,11 +42,18 @@ impl InputStateBinding {
             .iter()
             .find(|binding| binding.setter == self.setter)
             .ok_or("input state setter is unknown")?;
-        let kind = match self.kind {
-            InputKind::Text => StateType::String,
-            InputKind::Checked => StateType::Bool,
-        };
-        if binding.initial.kind() != kind {
+        let matches_kind = matches!(
+            (self.kind, binding.initial.kind()),
+            (
+                InputKind::Text | InputKind::Select | InputKind::Textarea | InputKind::Color,
+                StateType::String,
+            ) | (InputKind::Checked, StateType::Bool)
+                | (
+                    InputKind::Number | InputKind::Range,
+                    StateType::Number | StateType::String
+                )
+        );
+        if !matches_kind {
             return Err("input payload type differs from its state slot".into());
         }
         Ok(())
@@ -52,17 +65,34 @@ impl InputStateBinding {
         payload: &InputPayload,
     ) -> Result<StateAction, String> {
         self.validate(bindings)?;
-        let value = match (self.kind, payload) {
-            (InputKind::Text, InputPayload::Text(value)) => StateValue::String(value.clone()),
-            (InputKind::Checked, InputPayload::Checked(value)) => StateValue::Bool(*value),
-            _ => return Err("input event payload kind mismatch".into()),
-        };
-        let slot = bindings
+        let binding = bindings
             .iter()
             .find(|binding| binding.setter == self.setter)
-            .ok_or("input state setter disappeared")?
-            .name
-            .clone();
-        Ok(StateAction::Set { slot, value })
+            .ok_or("input state setter disappeared")?;
+        let value = match (self.kind, binding.initial.kind(), payload) {
+            (
+                InputKind::Text
+                | InputKind::Select
+                | InputKind::Textarea
+                | InputKind::Color
+                | InputKind::Range
+                | InputKind::Number,
+                StateType::String,
+                InputPayload::Text(value),
+            ) => StateValue::String(value.clone()),
+            (InputKind::Checked, StateType::Bool, InputPayload::Checked(value)) => {
+                StateValue::Bool(*value)
+            }
+            (
+                InputKind::Number | InputKind::Range,
+                StateType::Number,
+                InputPayload::Number(value),
+            ) => StateValue::Number(value.clone()),
+            _ => return Err("input event payload kind mismatch".into()),
+        };
+        Ok(StateAction::Set {
+            slot: binding.name.clone(),
+            value,
+        })
     }
 }

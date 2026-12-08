@@ -3,4 +3,5 @@
 pub mod host;
 pub mod host_callbacks;
 pub mod input_event;
+pub mod interaction_events;
 pub mod viewport;

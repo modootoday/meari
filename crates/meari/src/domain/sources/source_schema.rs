@@ -18,6 +18,12 @@ enum Hook {
         #[serde(skip_serializing_if = "Option::is_none")]
         shape: Option<super::super::hook_expression::LiteralShape>,
     },
+    Ref {
+        name: String,
+    },
+    Context {
+        name: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -56,6 +62,16 @@ impl SourceSchema {
             for state in &component.states {
                 result.push(state_hook(&state.name)?);
             }
+            for binding in &component.refs {
+                result.push(Hook::Ref {
+                    name: binding.name.clone(),
+                });
+            }
+            for consumer in &component.contexts {
+                result.push(Hook::Context {
+                    name: consumer.binding.clone(),
+                });
+            }
             result
         } else {
             component
@@ -64,6 +80,8 @@ impl SourceSchema {
                 .map(|slot| match slot {
                     HookSlot::Id(name) => Ok(Hook::Id { name: name.clone() }),
                     HookSlot::State(name) => state_hook(name),
+                    HookSlot::Ref(name) => Ok(Hook::Ref { name: name.clone() }),
+                    HookSlot::Context(name) => Ok(Hook::Context { name: name.clone() }),
                 })
                 .collect::<Result<Vec<_>, String>>()?
         };

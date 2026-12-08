@@ -77,6 +77,11 @@ pub(crate) fn validate_callbacks(component: &Component, callbacks: bool) -> Resu
                             meari::domain::input_event::InputKind::Checked => {
                                 input_type == "checkbox"
                             }
+                            meari::domain::input_event::InputKind::Select
+                            | meari::domain::input_event::InputKind::Textarea
+                            | meari::domain::input_event::InputKind::Number
+                            | meari::domain::input_event::InputKind::Range
+                            | meari::domain::input_event::InputKind::Color => false,
                         };
                     if !supported {
                         return Err(
@@ -84,8 +89,13 @@ pub(crate) fn validate_callbacks(component: &Component, callbacks: bool) -> Resu
                         );
                     }
                     let property = match binding.kind {
-                        meari::domain::input_event::InputKind::Text => "value",
                         meari::domain::input_event::InputKind::Checked => "checked",
+                        meari::domain::input_event::InputKind::Text
+                        | meari::domain::input_event::InputKind::Select
+                        | meari::domain::input_event::InputKind::Textarea
+                        | meari::domain::input_event::InputKind::Number
+                        | meari::domain::input_event::InputKind::Range
+                        | meari::domain::input_event::InputKind::Color => "value",
                     };
                     if !attributes
                         .iter()

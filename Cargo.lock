@@ -2211,6 +2211,7 @@ dependencies = [
  "percent-encoding",
  "rayon",
  "selectors",
+ "serde",
  "skrifa 0.44.0",
  "slotmap",
  "smallvec",
@@ -2309,12 +2310,14 @@ version = "0.3.0"
 dependencies = [
  "anyrender",
  "anyrender_svg",
+ "anyrender_vello_cpu",
  "blitz-traits",
  "bytemuck",
  "color",
  "euclid",
  "kurbo",
  "meari-dom",
+ "meari-html",
  "parley",
  "peniko",
  "skrifa 0.44.0",
@@ -2329,8 +2332,10 @@ dependencies = [
 name = "meari-platform"
 version = "0.3.0"
 dependencies = [
+ "arboard",
  "glutin",
  "raw-window-handle",
+ "rfd",
  "serde_json",
  "windows",
  "winit",

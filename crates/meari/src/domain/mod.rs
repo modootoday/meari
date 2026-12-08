@@ -4,12 +4,15 @@ pub mod assets;
 pub mod bool_expression;
 pub mod build;
 pub use self::state::component_state;
+pub use self::state::context;
 pub mod design;
 pub use self::host_boundary::host;
 pub use self::host_boundary::host_callbacks;
 pub use self::host_boundary::input_event;
+pub use self::host_boundary::interaction_events;
 pub use self::sources::node_slots;
 pub use self::state::hooks;
+pub use self::state::ref_handle;
 pub(crate) use self::values::hook_value;
 pub use self::values::member_value;
 pub mod plugins;
@@ -164,6 +167,12 @@ pub struct Component {
     pub hook_order: Vec<hooks::HookSlot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<state_program::StateBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<ref_handle::RefBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<context::ContextConsumer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reducers: Vec<state_program::ReducerSpec>,
     /// React client entry boundary, preserved as metadata by both frontends.
     #[serde(default)]
     pub client: bool,
@@ -258,6 +267,32 @@ impl Component {
             if let component_state::StateValue::Structured(expression) = &mut state.initial {
                 expression.erase_spans();
             }
+        }
+        for binding in &mut a.refs {
+            binding.span = Span::default();
+            if let Some(component_state::StateValue::Structured(expression)) = &mut binding.initial
+            {
+                expression.erase_spans();
+            }
+        }
+        for binding in &mut b.refs {
+            binding.span = Span::default();
+            if let Some(component_state::StateValue::Structured(expression)) = &mut binding.initial
+            {
+                expression.erase_spans();
+            }
+        }
+        for consumer in &mut a.contexts {
+            consumer.span = Span::default();
+        }
+        for consumer in &mut b.contexts {
+            consumer.span = Span::default();
+        }
+        for reducer in &mut a.reducers {
+            reducer.erase_spans();
+        }
+        for reducer in &mut b.reducers {
+            reducer.erase_spans();
         }
         a == b
     }

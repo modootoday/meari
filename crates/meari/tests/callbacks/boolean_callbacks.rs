@@ -12,6 +12,7 @@ fn boolean_payload_is_typed_and_legacy_text_cannot_coerce_it() {
         prop: "onOpenChange".into(),
         source: CallbackSource::BooleanValue,
         capture_prop: None,
+        capture_path: Vec::new(),
         span: Span { start: 8, end: 32 },
     };
     for value in [false, true] {

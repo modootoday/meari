@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 pub enum HookSlot {
     Id(String),
     State(String),
+    Ref(String),
+    Context(String),
 }
 
 pub fn ids(root: &Node) -> BTreeSet<String> {

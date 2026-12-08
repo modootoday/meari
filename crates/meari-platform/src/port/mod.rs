@@ -110,3 +110,75 @@ pub trait GlContextHost {
     /// GL function address, or null when unknown.
     fn address(&self, name: &str) -> *const std::ffi::c_void;
 }
+
+/// Errors returned by host OS ports (clipboard, file dialogs, file drop normalization).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformPortError {
+    Unsupported,
+    Cancelled,
+    Unavailable(String),
+    Io(String),
+}
+
+impl std::fmt::Display for PlatformPortError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported => write!(f, "platform port operation is unsupported"),
+            Self::Cancelled => write!(f, "platform port operation was cancelled"),
+            Self::Unavailable(msg) => write!(f, "platform port unavailable: {msg}"),
+            Self::Io(msg) => write!(f, "platform port I/O error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for PlatformPortError {}
+
+/// Multi-MIME OS clipboard port.
+pub trait ClipboardPort {
+    fn read_text(&self) -> Result<String, PlatformPortError>;
+    fn write_text(&self, text: &str) -> Result<(), PlatformPortError>;
+    fn read_mime(&self, mime: &str) -> Result<Vec<u8>, PlatformPortError>;
+    fn write_mime(&self, mime: &str, bytes: &[u8]) -> Result<(), PlatformPortError>;
+    fn available_mimes(&self) -> Result<Vec<String>, PlatformPortError>;
+}
+
+/// Extension filter entry passed to native file open/save dialogs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+/// Portable options for OS open/save file dialogs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FileDialogOptions {
+    pub title: Option<String>,
+    pub default_directory: Option<std::path::PathBuf>,
+    pub default_file_name: Option<String>,
+    pub filters: Vec<FileFilter>,
+}
+
+/// OS file open/save dialog port.
+pub trait FileDialogPort {
+    fn open_file(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<std::path::PathBuf, PlatformPortError>;
+    fn open_files(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<Vec<std::path::PathBuf>, PlatformPortError>;
+    fn save_file(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<std::path::PathBuf, PlatformPortError>;
+}
+
+/// OS drag-and-drop file path capability and normalization port.
+pub trait FileDropSupport {
+    fn supports_file_drop(&self) -> bool;
+    fn normalize_dropped_path(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<std::path::PathBuf, PlatformPortError>;
+}

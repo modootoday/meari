@@ -61,3 +61,45 @@ pub(super) fn signature(function: &TSFunctionType<'_>) -> Result<CallbackSignatu
         },
     )
 }
+
+pub(super) fn normalize_attribute(
+    tag: &str,
+    name: &str,
+    span: crate::domain::Span,
+    mut value: crate::domain::Value,
+) -> crate::domain::Value {
+    use crate::domain::Value;
+    use crate::domain::host_callbacks::{CallbackHandler, CallbackSource};
+    let callback_source = match (name, tag) {
+        ("onClick", "button" | "Button") => Some(CallbackSource::Action),
+        ("onOpenChange", "Dialog" | "AlertDialog") | ("onCheckedChange", "Switch" | "Checkbox") => {
+            Some(CallbackSource::BooleanValue)
+        }
+        ("onValueChange", "RadioGroup") => Some(CallbackSource::SelectionValue),
+        ("onValueCommit", "input" | "Input") => Some(CallbackSource::CurrentTargetText),
+        _ => None,
+    };
+    if let (Some(source), Value::Prop(prop)) = (callback_source, &value) {
+        value = Value::Callback(CallbackHandler {
+            prop: prop.clone(),
+            source,
+            capture_prop: None,
+            capture_path: Vec::new(),
+            span,
+        });
+    }
+    if callback_source == Some(CallbackSource::SelectionValue)
+        && let Value::Callback(handler) = &mut value
+        && handler.source == CallbackSource::BooleanValue
+    {
+        handler.source = CallbackSource::SelectionValue;
+    }
+    if name == "onValueCommit"
+        && callback_source == Some(CallbackSource::CurrentTargetText)
+        && let Value::Callback(handler) = &mut value
+        && handler.source == CallbackSource::BooleanValue
+    {
+        handler.source = CallbackSource::CurrentTargetText;
+    }
+    value
+}
