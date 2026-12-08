@@ -1,12 +1,14 @@
 //! Headless computed layout and resolved style snapshot IR for [`BaseDocument`].
+
+mod geometry;
+mod style_extract;
+#[cfg(test)]
+mod tests;
+
 use crate::node::NodeData;
 use crate::traversal::TreeTraverser;
-use crate::{BaseDocument, Node, resolve_2d_transform};
+use crate::{BaseDocument, Node};
 use serde::{Deserialize, Serialize};
-use style::values::computed::length::CSSPixelLength;
-use style::values::computed::{BorderCornerRadius, ZIndex};
-use style::values::specified::box_::DisplayInside;
-use style_traits::ToCss;
 
 /// Axis-aligned rectangle in CSS pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ pub struct RgbaColor {
 }
 
 impl RgbaColor {
-    fn from_absolute(color: &style::color::AbsoluteColor) -> Self {
+    pub(super) fn from_absolute(color: &style::color::AbsoluteColor) -> Self {
         let [r, g, b, a] = *color
             .to_color_space(style::color::ColorSpace::Srgb)
             .raw_components();
@@ -155,16 +157,6 @@ pub struct ComputedTreeSnapshot {
     pub nodes: Vec<ComputedNodeSnapshot>,
 }
 
-fn resolve_corner_radius(radius: &BorderCornerRadius, width: f32, height: f32) -> f32 {
-    let rx = radius.0.width.0.resolve(CSSPixelLength::new(width)).px();
-    let ry = radius.0.height.0.resolve(CSSPixelLength::new(height)).px();
-    if (rx - ry).abs() <= f32::EPSILON {
-        rx
-    } else {
-        0.5 * (rx + ry)
-    }
-}
-
 fn node_snapshot(doc: &BaseDocument, node: &Node) -> ComputedNodeSnapshot {
     let children = node.children.iter().map(|id| id.as_u64()).collect();
     let parent_id = node.parent.map(|id| id.as_u64());
@@ -193,142 +185,16 @@ fn node_snapshot(doc: &BaseDocument, node: &Node) -> ComputedNodeSnapshot {
         NodeData::Document(_) => {}
     }
 
-    let layout = node.final_layout();
-    let scroll = doc.viewport_scroll();
-    if let Some(rect) = doc.get_client_bounding_rect(node.id) {
-        snapshot.bounds = LayoutRect {
-            x: (rect.x + scroll.x) as f32,
-            y: (rect.y + scroll.y) as f32,
-            width: rect.width as f32,
-            height: rect.height as f32,
-        };
-    } else {
-        snapshot.bounds = LayoutRect {
-            x: layout.location.x,
-            y: layout.location.y,
-            width: layout.size.width,
-            height: layout.size.height,
-        };
+    let geom = geometry::extract_node_geometry(doc, node);
+    snapshot.bounds = geom.bounds;
+    snapshot.content_box = geom.content_box;
+    snapshot.margin = geom.margin;
+    snapshot.border = geom.border;
+    snapshot.padding = geom.padding;
+
+    if let Some(styles) = node.primary_styles() {
+        style_extract::populate_resolved_styles(doc, node, &styles, &mut snapshot);
     }
-    snapshot.margin = layout.margin.into();
-    snapshot.border = layout.border.into();
-    snapshot.padding = layout.padding.into();
-    snapshot.content_box = LayoutRect {
-        x: snapshot.bounds.x + layout.border.left + layout.padding.left,
-        y: snapshot.bounds.y + layout.border.top + layout.padding.top,
-        width: layout.content_box_width(),
-        height: layout.content_box_height(),
-    };
-
-    let Some(styles) = node.primary_styles() else {
-        return snapshot;
-    };
-
-    let current_color = styles.clone_color();
-    let bg = styles
-        .get_background()
-        .background_color
-        .resolve_to_absolute(&current_color);
-    snapshot.background_color = Some(RgbaColor::from_absolute(&bg));
-
-    let border_styles = styles.get_border();
-    let border_top = border_styles
-        .border_top_color
-        .resolve_to_absolute(&current_color);
-    snapshot.border_color = Some(RgbaColor::from_absolute(&border_top));
-    snapshot.border_radius = CornerRadii {
-        top_left: resolve_corner_radius(
-            &border_styles.border_top_left_radius,
-            layout.size.width,
-            layout.size.height,
-        ),
-        top_right: resolve_corner_radius(
-            &border_styles.border_top_right_radius,
-            layout.size.width,
-            layout.size.height,
-        ),
-        bottom_right: resolve_corner_radius(
-            &border_styles.border_bottom_right_radius,
-            layout.size.width,
-            layout.size.height,
-        ),
-        bottom_left: resolve_corner_radius(
-            &border_styles.border_bottom_left_radius,
-            layout.size.width,
-            layout.size.height,
-        ),
-    };
-
-    snapshot.opacity = styles.get_effects().opacity;
-    snapshot.z_index = match styles.get_position().z_index {
-        ZIndex::Integer(v) => Some(v),
-        ZIndex::Auto => None,
-    };
-    snapshot.overflow_x = styles.clone_overflow_x().to_css_string();
-    snapshot.overflow_y = styles.clone_overflow_y().to_css_string();
-    snapshot.position = styles.clone_position().to_css_string();
-
-    let font = styles.get_font();
-    let text_styles = styles.get_inherited_text();
-    let line_height = doc
-        .resolved_style_value(node.id, "line-height")
-        .strip_suffix("px")
-        .and_then(|s| s.parse::<f32>().ok());
-    let letter_spacing = doc
-        .resolved_style_value(node.id, "letter-spacing")
-        .strip_suffix("px")
-        .and_then(|s| s.parse::<f32>().ok());
-    snapshot.typography = Some(TypographySnapshot {
-        font_family: doc.resolved_style_value(node.id, "font-family"),
-        font_size: font.font_size.computed_size().px(),
-        font_weight: font.font_weight.value(),
-        line_height,
-        letter_spacing,
-        text_align: text_styles.text_align.to_css_string(),
-        color: Some(RgbaColor::from_absolute(&current_color)),
-    });
-
-    let display = styles.clone_display();
-    let pos = styles.get_position();
-    let is_flex = display.inside() == DisplayInside::Flex;
-    let is_grid = display.inside() == DisplayInside::Grid;
-    let row_gap = doc
-        .resolved_style_value(node.id, "row-gap")
-        .strip_suffix("px")
-        .and_then(|s| s.parse::<f32>().ok());
-    let column_gap = doc
-        .resolved_style_value(node.id, "column-gap")
-        .strip_suffix("px")
-        .and_then(|s| s.parse::<f32>().ok());
-    snapshot.flex_grid = Some(FlexGridSnapshot {
-        display: display.to_css_string(),
-        flex_direction: is_flex.then(|| doc.resolved_style_value(node.id, "flex-direction")),
-        flex_wrap: is_flex.then(|| doc.resolved_style_value(node.id, "flex-wrap")),
-        justify_content: (is_flex || is_grid)
-            .then(|| doc.resolved_style_value(node.id, "justify-content")),
-        align_items: (is_flex || is_grid).then(|| doc.resolved_style_value(node.id, "align-items")),
-        align_self: Some(doc.resolved_style_value(node.id, "align-self")),
-        flex_grow: pos.flex_grow.0,
-        flex_shrink: pos.flex_shrink.0,
-        row_gap,
-        column_gap,
-        grid_template_columns: is_grid
-            .then(|| doc.resolved_style_value(node.id, "grid-template-columns")),
-        grid_template_rows: is_grid
-            .then(|| doc.resolved_style_value(node.id, "grid-template-rows")),
-    });
-
-    let reference_box = euclid::Rect::new(
-        euclid::Point2D::new(CSSPixelLength::new(0.0), CSSPixelLength::new(0.0)),
-        euclid::Size2D::new(
-            CSSPixelLength::new(layout.size.width),
-            CSSPixelLength::new(layout.size.height),
-        ),
-    );
-    snapshot.transform = resolve_2d_transform(styles.get_box(), reference_box).map(|affine| {
-        let [a, b, c, d, e, f] = affine.as_coeffs();
-        TransformMatrix2D { a, b, c, d, e, f }
-    });
 
     snapshot
 }
@@ -348,24 +214,5 @@ impl BaseDocument {
             root_node_id: self.root_node().id.as_u64(),
             nodes,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::DocumentConfig;
-
-    #[test]
-    fn computed_tree_snapshot_captures_layout_and_traits() {
-        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned>() {}
-        assert_serde::<ComputedTreeSnapshot>();
-
-        let mut doc = BaseDocument::new(DocumentConfig::default());
-        doc.resolve(0.0);
-        let snapshot = doc.computed_tree_snapshot();
-        assert!(!snapshot.nodes.is_empty());
-        assert_eq!(snapshot.root_node_id, doc.root_node().id.as_u64());
-        assert_eq!(snapshot.clone(), snapshot);
     }
 }

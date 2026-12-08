@@ -314,6 +314,18 @@ impl InteractiveDocument {
                     if data.checkbox_input_checked().is_none() {
                         return Err("source checkbox DOM kind changed".into());
                     }
+                } else if element.dom_tag == "select" {
+                    if data.name.local != blitz_dom::local_name!("select") {
+                        return Err("source select DOM kind changed".into());
+                    }
+                } else if element.dom_tag == "input"
+                    && element.attributes.get("type").map(String::as_str) == Some("color")
+                {
+                    if data.name.local != blitz_dom::local_name!("input")
+                        || data.attr(blitz_dom::local_name!("type")) != Some("color")
+                    {
+                        return Err("source color input DOM kind changed".into());
+                    }
                 } else if element.dom_tag == "input"
                     && element.attributes.get("type").map(String::as_str) == Some("range")
                 {
@@ -391,6 +403,7 @@ impl InteractiveDocument {
         }
         super::super::text_patch::apply(&mut self.renderer.document, text_updates);
         self.elements = next.elements;
+        self.refs = next.refs;
         for element in &self.elements {
             if self.state_inputs.contains_key(&element.path)
                 && let Some(value) = element.attributes.get("value")

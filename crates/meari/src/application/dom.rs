@@ -36,15 +36,14 @@ fn tag(name: &str) -> Result<&str, String> {
     }
     match name {
         "a" | "abbr" | "address" | "article" | "aside" | "audio" | "b" | "blockquote" | "br"
-        | "button" | "caption" | "code" | "col" | "colgroup" | "dd" | "del" | "details" | "div"
-        | "dl" | "dt" | "em" | "fieldset" | "figcaption" | "figure" | "footer" | "form" | "h1"
-        | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "i" | "img" | "input" | "kbd"
-        | "label" | "legend" | "li" | "main" | "mark" | "nav" | "ol" | "optgroup" | "option"
-        | "output" | "p" | "picture" | "pre" | "progress" | "s" | "section" | "select"
-        | "small" | "source" | "span" | "strong" | "sub" | "summary" | "sup" | "table"
-        | "tbody" | "td" | "textarea" | "th" | "thead" | "time" | "tr" | "u" | "ul" | "video" => {
-            Ok(name)
-        }
+        | "button" | "canvas" | "caption" | "code" | "col" | "colgroup" | "dd" | "del"
+        | "details" | "div" | "dl" | "dt" | "em" | "fieldset" | "figcaption" | "figure"
+        | "footer" | "form" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "i"
+        | "img" | "input" | "kbd" | "label" | "legend" | "li" | "main" | "mark" | "nav" | "ol"
+        | "optgroup" | "option" | "output" | "p" | "picture" | "pre" | "progress" | "s"
+        | "section" | "select" | "small" | "source" | "span" | "strong" | "sub" | "summary"
+        | "sup" | "table" | "tbody" | "td" | "textarea" | "th" | "thead" | "time" | "tr" | "u"
+        | "ul" | "video" => Ok(name),
         _ => Err(format!("Web DOM adapter is not registered for {name}")),
     }
 }

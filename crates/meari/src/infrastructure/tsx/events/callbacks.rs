@@ -1,8 +1,10 @@
-use super::err;
+use super::super::err;
 use crate::domain::{Diagnostic, host_callbacks::CallbackSignature};
 use oxc_ast::ast::{BindingPattern, TSFunctionType, TSType};
 
-pub(super) fn signature(function: &TSFunctionType<'_>) -> Result<CallbackSignature, Diagnostic> {
+pub(in super::super) fn signature(
+    function: &TSFunctionType<'_>,
+) -> Result<CallbackSignature, Diagnostic> {
     if function.type_parameters.is_some()
         || function.this_param.is_some()
         || function.params.rest.is_some()
@@ -62,7 +64,7 @@ pub(super) fn signature(function: &TSFunctionType<'_>) -> Result<CallbackSignatu
     )
 }
 
-pub(super) fn normalize_attribute(
+pub(in super::super) fn normalize_attribute(
     tag: &str,
     name: &str,
     span: crate::domain::Span,

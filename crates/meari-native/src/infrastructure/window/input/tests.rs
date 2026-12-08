@@ -282,3 +282,114 @@ fn shortcut_and_multichar_key_translation_handles_layouts_altgr_and_composition(
         Key::Named(NamedKey::Backspace)
     );
 }
+
+#[test]
+fn cursor_kind_maps_every_domain_variant_to_winit_cursor_icon() {
+    use meari::domain::interaction_events::CursorKind;
+    use winit::cursor::CursorIcon;
+
+    let cases = [
+        (CursorKind::Auto, Some(CursorIcon::Default)),
+        (CursorKind::Default, Some(CursorIcon::Default)),
+        (CursorKind::Pointer, Some(CursorIcon::Pointer)),
+        (CursorKind::Text, Some(CursorIcon::Text)),
+        (CursorKind::Grab, Some(CursorIcon::Grab)),
+        (CursorKind::Grabbing, Some(CursorIcon::Grabbing)),
+        (CursorKind::Crosshair, Some(CursorIcon::Crosshair)),
+        (CursorKind::Move, Some(CursorIcon::Move)),
+        (CursorKind::NotAllowed, Some(CursorIcon::NotAllowed)),
+        (CursorKind::Wait, Some(CursorIcon::Wait)),
+        (CursorKind::Progress, Some(CursorIcon::Progress)),
+        (CursorKind::Help, Some(CursorIcon::Help)),
+        (CursorKind::EwResize, Some(CursorIcon::EwResize)),
+        (CursorKind::NsResize, Some(CursorIcon::NsResize)),
+        (CursorKind::NeswResize, Some(CursorIcon::NeswResize)),
+        (CursorKind::NwseResize, Some(CursorIcon::NwseResize)),
+        (CursorKind::ColResize, Some(CursorIcon::ColResize)),
+        (CursorKind::RowResize, Some(CursorIcon::RowResize)),
+        (CursorKind::ZoomIn, Some(CursorIcon::ZoomIn)),
+        (CursorKind::ZoomOut, Some(CursorIcon::ZoomOut)),
+        (CursorKind::None, None),
+    ];
+    for (kind, expected) in cases {
+        assert_eq!(cursor::map_cursor_kind(kind), expected, "variant {kind:?}");
+    }
+}
+
+#[test]
+fn file_drop_state_forwards_hovered_dropped_and_cancelled_with_normalization() {
+    use meari::domain::interaction_events::FileDropEvent;
+    use meari_platform::{FileDropSupport, PlatformPortError};
+    use std::path::{Path, PathBuf};
+    use winit::{data_transfer::DataTransferId, event_loop::AsyncRequestSerial};
+
+    struct MockDropSupport {
+        enabled: bool,
+    }
+    impl FileDropSupport for MockDropSupport {
+        fn supports_file_drop(&self) -> bool {
+            self.enabled
+        }
+        fn normalize_dropped_path(&self, path: &Path) -> Result<PathBuf, PlatformPortError> {
+            if path.as_os_str().is_empty() {
+                return Err(PlatformPortError::Io("empty".into()));
+            }
+            Ok(PathBuf::from(format!("normalized:{}", path.display())))
+        }
+    }
+
+    let enabled = MockDropSupport { enabled: true };
+    let disabled = MockDropSupport { enabled: false };
+    let raw_paths = vec![PathBuf::from("/tmp/a.svg"), PathBuf::from("")];
+    assert_eq!(
+        file_drop::normalize_dropped_paths(&raw_paths, &enabled),
+        vec!["normalized:/tmp/a.svg".to_owned()]
+    );
+    assert!(file_drop::normalize_dropped_paths(&raw_paths, &disabled).is_empty());
+
+    let mut state = file_drop::FileDropState::default();
+    let transfer = DataTransferId::from_raw(42);
+    let hover_serial = AsyncRequestSerial::get();
+    state.track_fetch(transfer, hover_serial, file_drop::DropPhase::Hovered);
+    assert!(state.is_active(transfer));
+
+    let hovered = file_drop::resolve_received_paths(
+        &mut state,
+        transfer,
+        hover_serial,
+        &[PathBuf::from("/tmp/scene.svg")],
+        &enabled,
+    );
+    assert_eq!(
+        hovered,
+        Some(FileDropEvent::Hovered {
+            paths: vec!["normalized:/tmp/scene.svg".into()]
+        })
+    );
+    assert_eq!(
+        state.take_hovered_paths(transfer),
+        Some(vec!["normalized:/tmp/scene.svg".into()])
+    );
+
+    let drop_serial = AsyncRequestSerial::get();
+    state.track_fetch(transfer, drop_serial, file_drop::DropPhase::Dropped);
+    let dropped = file_drop::resolve_received_paths(
+        &mut state,
+        transfer,
+        drop_serial,
+        &[PathBuf::from("/tmp/scene.svg")],
+        &enabled,
+    );
+    assert_eq!(
+        dropped,
+        Some(FileDropEvent::Dropped {
+            paths: vec!["normalized:/tmp/scene.svg".into()]
+        })
+    );
+    assert!(!state.is_active(transfer));
+
+    let cancelled_transfer = DataTransferId::from_raw(43);
+    state.note_active(cancelled_transfer);
+    assert!(state.cancel(cancelled_transfer));
+    assert!(!state.cancel(cancelled_transfer));
+}

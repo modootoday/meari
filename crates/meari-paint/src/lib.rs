@@ -75,13 +75,20 @@ pub fn paint_scene_checked(
     x_offset: u32,
     y_offset: u32,
 ) -> Result<(), &'static str> {
-    paint_scene_observed_into(scene, doc, (scale, width, height, x_offset, y_offset), None)
+    paint_scene_observed_into(
+        scene,
+        doc,
+        (scale, width, height, x_offset, y_offset),
+        None,
+        None,
+    )
 }
-fn paint_scene_observed_into(
+pub(crate) fn paint_scene_observed_into(
     scene: &mut impl PaintScene,
     doc: &mut BaseDocument,
     settings: (f64, u32, u32, u32, u32),
     observer: Option<surface_observation::Shared>,
+    custom_paint_registry: Option<&CustomPaintRegistry>,
 ) -> Result<(), &'static str> {
     let (scale, width, height, x_offset, y_offset) = settings;
     // Run `.paint()` on every custom widget in the document (and all subdocuments) ahead of time.
@@ -104,6 +111,9 @@ fn paint_scene_observed_into(
     );
     if let Some(observer) = observer {
         generator.observe(observer);
+    }
+    if let Some(registry) = custom_paint_registry {
+        generator.set_custom_paint_registry(registry);
     }
     generator.paint_scene(scene);
     let failure = generator.failure.borrow_mut().take();

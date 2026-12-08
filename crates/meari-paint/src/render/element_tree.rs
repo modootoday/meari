@@ -341,6 +341,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                                         );
                                     }
                                 }
+                                cx.draw_custom_paint_surface(
+                                    scene,
+                                    screen_transform,
+                                    child_clip_rect,
+                                );
                                 // Now that background has been drawn, offset pos and cx in order to draw our contents scrolled
                                 let content_position = Point {
                                     x: content_position.x - node.scroll_offset().x,

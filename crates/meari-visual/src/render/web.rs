@@ -43,6 +43,10 @@ fn escape(text: &str, attribute: bool) -> String {
 }
 
 fn serialize(node: &DomNode, out: &mut String) {
+    serialize_with_select(node, None, out);
+}
+
+fn serialize_with_select(node: &DomNode, selected_value: Option<&str>, out: &mut String) {
     match node {
         DomNode::Text(text) => out.push_str(&escape(text, false)),
         DomNode::Element {
@@ -50,18 +54,40 @@ fn serialize(node: &DomNode, out: &mut String) {
             attributes,
             children,
         } => {
+            let textarea_value = (tag == "textarea" && children.is_empty())
+                .then(|| attributes.get("value").map(String::as_str))
+                .flatten();
+            let next_selected = if tag == "select" {
+                attributes.get("value").map(String::as_str)
+            } else {
+                selected_value
+            };
             out.push('<');
             out.push_str(tag);
             for (name, value) in attributes {
+                if (tag == "textarea" || tag == "select") && name == "value" {
+                    continue;
+                }
                 out.push_str(&format!(" {name}=\"{}\"", escape(value, true)));
+            }
+            if tag == "option"
+                && !attributes.contains_key("selected")
+                && let Some(target) = selected_value
+                && attributes.get("value").map(String::as_str) == Some(target)
+            {
+                out.push_str(" selected=\"\"");
             }
             out.push('>');
             const VOID: [&str; 6] = ["input", "img", "br", "hr", "col", "source"];
             if VOID.contains(&tag.as_str()) {
                 return;
             }
-            for child in children {
-                serialize(child, out);
+            if let Some(value) = textarea_value {
+                out.push_str(&escape(value, false));
+            } else {
+                for child in children {
+                    serialize_with_select(child, next_selected, out);
+                }
             }
             out.push_str(&format!("</{tag}>"));
         }

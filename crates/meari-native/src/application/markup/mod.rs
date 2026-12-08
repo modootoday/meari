@@ -42,6 +42,9 @@ pub struct Markup {
     pub html: String,
     pub classes: String,
     pub elements: Vec<Element>,
+    pub refs: BTreeMap<String, String>,
+    pub interactive_events:
+        BTreeMap<String, Vec<meari::domain::interaction_events::InteractiveEventBinding>>,
     panels: BTreeMap<(String, String), String>,
     force_mounted: BTreeSet<String>,
 }
@@ -51,4 +54,5 @@ pub use self::panels::*;
 mod visitor;
 use self::visitor::*;
 mod attributes;
+mod widget_attrs;
 pub use self::attributes::*;

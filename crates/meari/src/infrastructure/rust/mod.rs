@@ -485,22 +485,22 @@ pub fn parse(source: &str) -> Result<Component, Diagnostic> {
     {
         return Err(reader.err(sig, "expected (props: Props) -> Node"));
     }
-    let (states, hook_order, expr) = state::body(&reader, f)?;
-    if stateful == states.is_empty() {
+    let body = state::body(&reader, f)?;
+    if stateful == (body.states.is_empty() && body.reducers.is_empty()) {
         return Err(reader.err(
             f,
             "state declarations require StateContext and RenderResult",
         ));
     }
     Ok(Component {
-        hook_order,
-        states,
-        refs: Vec::new(),
-        contexts: Vec::new(),
-        reducers: Vec::new(),
+        hook_order: body.hook_order,
+        states: body.states,
+        refs: body.refs,
+        contexts: body.contexts,
+        reducers: body.reducers,
         client,
         name: sig.ident.to_string(),
         props: props.ok_or_else(|| reader.err(f, "Props struct required"))?,
-        root: reader.node(expr)?,
+        root: reader.node(body.expr)?,
     })
 }

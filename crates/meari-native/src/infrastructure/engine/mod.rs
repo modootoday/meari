@@ -2,8 +2,8 @@ use crate::{
     application::Renderer,
     domain::{LayoutBox, Viewport},
 };
-use anyrender::ImageRenderer;
 use blitz_html::HtmlDocument;
+mod custom_surfaces;
 pub mod generic_fonts;
 mod input_width;
 mod progress;
@@ -23,6 +23,10 @@ pub struct NativeRenderer {
     input_widths: std::collections::HashMap<(blitz_dom::NodeId, bool), String>,
     input_width_cache: input_width::FontMetricCache,
     progress_fills: std::collections::HashMap<blitz_dom::NodeId, String>,
+    custom_surfaces: blitz_paint::CustomPaintRegistry,
+    custom_surface_dirty: bool,
+    layout_settled: bool,
+    resolve_passes: u64,
     #[cfg(feature = "gl")]
     gl_host: Option<std::rc::Rc<std::cell::RefCell<super::gl::GlHost>>>,
 }
@@ -46,6 +50,7 @@ impl Renderer for NativeRenderer {
             ));
         self.resolve_assets(time_seconds)?;
         self.layout_time = time_seconds;
+        self.layout_settled = true;
         Ok(())
     }
     fn bounds(&self, id: &str) -> Result<LayoutBox, String> {
@@ -70,6 +75,7 @@ impl Renderer for NativeRenderer {
         // resolve() refreshes hover after clearing damage and can queue another restyle.
         // Settle that work at the same clock instant before the offscreen paint receipt.
         self.resolve_assets(self.layout_time)?;
+        self.layout_settled = true;
         #[cfg(feature = "gl")]
         if let Some(host) = &self.gl_host {
             let mut host = host.borrow_mut();
@@ -78,26 +84,7 @@ impl Renderer for NativeRenderer {
             self.last_paint = Some(receipt);
             return Ok(bytes);
         }
-        let mut renderer =
-            anyrender_vello_cpu::VelloCpuImageRenderer::new(viewport.width, viewport.height);
-        let mut rgba = Vec::new();
-        let mut paint_result = Ok(());
-        renderer.render_to_vec(
-            |scene| {
-                paint_result = blitz_paint::paint_scene_checked(
-                    scene,
-                    &mut self.document,
-                    1.0,
-                    viewport.width,
-                    viewport.height,
-                    0,
-                    0,
-                )
-            },
-            &mut rgba,
-        );
-        paint_result.map_err(str::to_owned)?;
-        Ok(rgba)
+        self.rasterize_settled(viewport)
     }
 }
 
@@ -129,6 +116,10 @@ impl NativeRenderer {
             input_widths: Default::default(),
             input_width_cache: Default::default(),
             progress_fills: Default::default(),
+            custom_surfaces: blitz_paint::CustomPaintRegistry::new(),
+            custom_surface_dirty: false,
+            layout_settled: false,
+            resolve_passes: 0,
             #[cfg(feature = "gl")]
             gl_host: super::gl::current(),
         })
@@ -157,6 +148,7 @@ impl NativeRenderer {
         Ok(())
     }
     pub(crate) fn resolve_assets(&mut self, time: f64) -> Result<(), String> {
+        self.resolve_passes = self.resolve_passes.saturating_add(1);
         self.settle_assets(time)?;
         // Intrinsic input widths read resolved fonts and progress looks read resolved borders
         // and backgrounds; publishing either restyles. Input minimums need the published
@@ -248,6 +240,7 @@ impl NativeRenderer {
         }
         self.document.set_viewport(viewport);
         self.resolve_assets(self.layout_time)?;
+        self.layout_settled = true;
         Ok(())
     }
     pub(crate) fn snapshot_stylesheet_change(&mut self) {
@@ -295,6 +288,10 @@ impl NativeRenderer {
             input_widths: Default::default(),
             input_width_cache: Default::default(),
             progress_fills: Default::default(),
+            custom_surfaces: blitz_paint::CustomPaintRegistry::new(),
+            custom_surface_dirty: false,
+            layout_settled: false,
+            resolve_passes: 0,
             #[cfg(feature = "gl")]
             gl_host: super::gl::current(),
         }

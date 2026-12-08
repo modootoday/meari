@@ -123,6 +123,8 @@ pub struct BlitzDomPainter<'dom, 'a> {
 
     // Pre-computed `Scene`s for each CustomWidget
     pub(crate) custom_widget_scenes: &'a CustomWidgetSceneMap,
+    // Optional inline retained 2D custom paint surface lookup
+    pub(crate) custom_paint_lookup: Option<crate::custom_paint::compositor::SurfaceLookup<'a>>,
 }
 
 /// A context of loaded and hot data to draw the element from

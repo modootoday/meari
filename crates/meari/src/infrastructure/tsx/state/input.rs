@@ -53,10 +53,47 @@ pub(super) fn event(arrow: &ArrowFunctionExpression<'_>) -> Result<Value, Diagno
             "input setter must be unshadowed and take one payload",
         ));
     }
-    let Some(Expression::StaticMemberExpression(field)) = call.arguments[0].as_expression() else {
+    let arg = call.arguments[0]
+        .as_expression()
+        .ok_or_else(|| err(call.as_ref(), "spread input payload unsupported"))?;
+    let kind = parse_payload_kind(arg, name.name.as_str())?;
+    Ok(Value::Input(InputStateBinding {
+        setter: setter.name.to_string(),
+        kind,
+    }))
+}
+
+fn parse_payload_kind(expr: &Expression<'_>, event_param: &str) -> Result<InputKind, Diagnostic> {
+    if let Expression::ParenthesizedExpression(inner) = expr {
+        return parse_payload_kind(&inner.expression, event_param);
+    }
+    // `Number(e.target.value)` / `Number(e.currentTarget.value)`
+    if let Expression::CallExpression(call) = expr
+        && !call.optional
+        && call.type_arguments.is_none()
+        && call.arguments.len() == 1
+        && matches!(&call.callee, Expression::Identifier(id) if id.name == "Number")
+    {
+        let inner = call.arguments[0]
+            .as_expression()
+            .ok_or_else(|| err(call.as_ref(), "Number(...) requires event target value"))?;
+        let inner_kind = parse_target_field(inner, event_param)?;
+        if inner_kind != InputKind::Text {
+            return Err(err(
+                call.as_ref(),
+                "Number(...) input coercion requires event.target.value or currentTarget.value",
+            ));
+        }
+        return Ok(InputKind::Number);
+    }
+    parse_target_field(expr, event_param)
+}
+
+fn parse_target_field(expr: &Expression<'_>, event_param: &str) -> Result<InputKind, Diagnostic> {
+    let Expression::StaticMemberExpression(field) = expr else {
         return Err(err(
-            call.as_ref(),
-            "input setter requires event.currentTarget.value or checked",
+            expr,
+            "input setter requires event.currentTarget.value, valueAsNumber, or checked",
         ));
     };
     let Expression::StaticMemberExpression(target) = &field.object else {
@@ -68,20 +105,17 @@ pub(super) fn event(arrow: &ArrowFunctionExpression<'_>) -> Result<Value, Diagno
     if field.optional
         || target.optional
         || !["target", "currentTarget"].contains(&target.property.name.as_str())
-        || !matches!(&target.object, Expression::Identifier(event) if event.name == name.name)
+        || !matches!(&target.object, Expression::Identifier(event) if event.name == event_param)
     {
         return Err(err(
             field.as_ref(),
             "input payload must come from its own event target",
         ));
     }
-    let kind = match field.property.name.as_str() {
-        "value" => InputKind::Text,
-        "checked" => InputKind::Checked,
-        _ => return Err(err(field.as_ref(), "unsupported typed input payload field")),
-    };
-    Ok(Value::Input(InputStateBinding {
-        setter: setter.name.to_string(),
-        kind,
-    }))
+    match field.property.name.as_str() {
+        "value" => Ok(InputKind::Text),
+        "valueAsNumber" => Ok(InputKind::Number),
+        "checked" => Ok(InputKind::Checked),
+        _ => Err(err(field.as_ref(), "unsupported typed input payload field")),
+    }
 }

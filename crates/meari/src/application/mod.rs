@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub mod assets;
 pub mod binding;
 pub mod builder;
+pub mod carriers;
 pub mod component_state;
 pub mod dom;
 pub use self::bundling::hmr;

@@ -286,6 +286,33 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    pub(super) fn draw_custom_paint_surface(
+        &self,
+        scene: &mut impl PaintScene,
+        screen_transform: Affine,
+        clip_rect: Rect,
+    ) {
+        let Some(lookup) = &self.context.custom_paint_lookup else {
+            return;
+        };
+        let Some(surface) = lookup.resolve(self.node.id, self.element) else {
+            return;
+        };
+        let ctx = crate::custom_paint::compositor::CompositeContext {
+            node_id: self.node.id,
+            frame: &self.frame,
+            transform: self.transform,
+            screen_transform,
+            clip_rect,
+            scale: self.scale,
+            viewport_size: (self.context.width, self.context.height),
+            layer_manager: &self.context.layer_manager,
+        };
+        if let Err(err) = crate::custom_paint::compositor::composite_surface(scene, surface, &ctx) {
+            *self.context.failure.borrow_mut() = Some(err);
+        }
+    }
+
     pub(super) fn draw_sub_document(&self, scene: &mut impl PaintScene) {
         if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
             let scale = self.scale;

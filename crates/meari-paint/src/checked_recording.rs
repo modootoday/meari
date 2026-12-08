@@ -37,6 +37,7 @@ pub fn prepare_scene_observed(
         document,
         (scale, bounds.0, bounds.1, offset.0, offset.1),
         Some(observer.clone()),
+        None,
     )?;
     let scene = recording.finish()?;
     let trace = observer.borrow().finish();
@@ -60,6 +61,29 @@ pub fn prepare_scene_checked(
         height,
         x_offset,
         y_offset,
+    )?;
+    recording.finish()
+}
+
+pub(crate) fn prepare_scene_checked_with_custom_surfaces(
+    document: &mut blitz_dom::BaseDocument,
+    scale: f64,
+    width: u32,
+    height: u32,
+    x_offset: u32,
+    y_offset: u32,
+    registry: &crate::CustomPaintRegistry,
+) -> Result<Scene, &'static str> {
+    let mut recording = CheckedRecording::default();
+    crate::paint_scene_checked_with_custom_surfaces(
+        &mut recording,
+        document,
+        scale,
+        width,
+        height,
+        x_offset,
+        y_offset,
+        registry,
     )?;
     recording.finish()
 }
@@ -207,6 +231,60 @@ impl PaintScene for CheckedRecording {
         }
         self.scene
             .draw_box_shadow(transform, rect, brush, radius, std_dev);
+    }
+    fn append_scene(&mut self, scene: Scene, scene_transform: Affine) {
+        use anyrender::recording::RenderCommand;
+        for cmd in scene.commands {
+            match cmd {
+                RenderCommand::PushLayer(cmd) => self.push_layer(
+                    cmd.fill,
+                    cmd.blend,
+                    cmd.alpha,
+                    scene_transform * cmd.transform,
+                    &cmd.clip,
+                    cmd.filter,
+                    cmd.backdrop_filter,
+                ),
+                RenderCommand::PushClipLayer(cmd) => {
+                    self.push_clip_layer(cmd.fill, scene_transform * cmd.transform, &cmd.clip)
+                }
+                RenderCommand::PopLayer => self.pop_layer(),
+                RenderCommand::Stroke(cmd) => self.stroke(
+                    &cmd.style,
+                    scene_transform * cmd.transform,
+                    cmd.brush.as_ref(),
+                    cmd.brush_transform,
+                    &cmd.shape,
+                ),
+                RenderCommand::Fill(cmd) => self.fill(
+                    cmd.fill,
+                    scene_transform * cmd.transform,
+                    cmd.brush.as_ref(),
+                    cmd.brush_transform,
+                    &cmd.shape,
+                ),
+                RenderCommand::GlyphRun(cmd) => self.draw_glyphs(
+                    &cmd.font_data,
+                    cmd.font_size,
+                    cmd.hint,
+                    &cmd.normalized_coords,
+                    cmd.embolden,
+                    &cmd.style,
+                    cmd.brush.as_ref(),
+                    cmd.brush_alpha,
+                    scene_transform * cmd.transform,
+                    cmd.glyph_transform,
+                    cmd.glyphs.into_iter(),
+                ),
+                RenderCommand::BoxShadow(cmd) => self.draw_box_shadow(
+                    scene_transform * cmd.transform,
+                    cmd.rect,
+                    cmd.brush,
+                    cmd.radius,
+                    cmd.std_dev,
+                ),
+            }
+        }
     }
 }
 

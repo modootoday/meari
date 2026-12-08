@@ -1,13 +1,15 @@
 //! Split from the parent module to keep files under the 600-line structure limit.
 use super::*;
-use crate::domain::widgets::{self, Family, Session};
+use crate::domain::widgets::{self, Session};
 use meari::domain::{Node, NodeKind, Value, design::components};
 use std::{collections::BTreeMap, fmt::Write};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn visit(
     node: &Node,
     path: String,
     item_value: Option<String>,
+    select_value: Option<String>,
     session: &Session,
     ids: &BTreeMap<String, String>,
     out: &mut Markup,
@@ -53,6 +55,44 @@ pub(super) fn visit(
         None => recipe(tag, node),
     };
     for attribute in attributes {
+        if attribute.name == meari::application::carriers::REF_ATTRIBUTE
+            && let Value::String(ref_name) = &attribute.value
+        {
+            out.refs.insert(ref_name.clone(), path.clone());
+            attrs.insert(attribute.name.clone(), ref_name.clone());
+            continue;
+        }
+        if attribute
+            .name
+            .starts_with(meari::application::carriers::INTERACTIVE_EVENT_PREFIX)
+            && let Value::String(raw) = &attribute.value
+        {
+            let binding = meari::application::carriers::decode_interactive_event(raw)?;
+            out.interactive_events
+                .entry(path.clone())
+                .or_default()
+                .push(binding);
+            continue;
+        }
+        if attribute
+            .name
+            .starts_with(meari::application::carriers::STATE_EVENT_PREFIX)
+            || attribute.name == meari::application::carriers::INPUT_BLUR_ATTRIBUTE
+            || attribute.name == meari::application::carriers::ITEM_CLICK_ATTRIBUTE
+        {
+            continue;
+        }
+        if attribute.name == meari::application::carriers::CLASS_CONDITION_ATTRIBUTE
+            && let Value::String(raw) = &attribute.value
+        {
+            let cond = meari::application::carriers::ClassCondition::decode(raw)?;
+            if let Some(chosen) = cond.evaluate_if_ready(&BTreeMap::new())?
+                && !chosen.is_empty()
+            {
+                write!(class, " {chosen}").unwrap();
+            }
+            continue;
+        }
         if attribute.name == "forceMount" {
             continue; // Validated and inherited by the mount adapter before rendering.
         }
@@ -148,6 +188,7 @@ pub(super) fn visit(
                     "disabled",
                     "readonly",
                     "checked",
+                    "selected",
                     "multiple",
                     "required",
                     "autofocus",
@@ -171,11 +212,33 @@ pub(super) fn visit(
     } else {
         None
     };
-    if matches!(tag.as_ref(), "Input" | "input" | "textarea")
+    if matches!(tag.as_ref(), "Input" | "input" | "textarea" | "select")
         && !attrs.contains_key("value")
         && let Some(value) = widgets::string(node, "defaultValue")
     {
         attrs.insert("value".into(), value);
+    }
+    let next_select_value = if html_tag == "select" {
+        attrs.get("value").cloned()
+    } else {
+        select_value.clone()
+    };
+    if html_tag == "option"
+        && let Some(selected_val) = &select_value
+    {
+        let option_val = attrs.get("value").cloned().or_else(|| {
+            let text: String = children
+                .iter()
+                .filter_map(|child| match &child.kind {
+                    NodeKind::Text(Value::String(s)) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect();
+            (!text.is_empty()).then_some(text)
+        });
+        if option_val.as_deref() == Some(selected_val.as_str()) {
+            attrs.insert("selected".into(), String::new());
+        }
     }
     let item_value = if tag == "AccordionItem" {
         widgets::string(node, "value")
@@ -203,246 +266,17 @@ pub(super) fn visit(
         attrs.insert("data-file-input".into(), "true".into());
         text_override = Some("Choose files — No file chosen".into());
     }
-    if let Some(widget) = session.owner(&path) {
-        let content_id = widget
-            .content
-            .as_ref()
-            .and_then(|p| ids.get(p))
-            .cloned()
-            .unwrap_or_default();
-        let is_open = widget.open;
-        match tag.as_str() {
-            "RadioGroup" => {
-                attrs.insert("role".into(), "radiogroup".into());
-                if widgets::boolean(node, "disabled") {
-                    attrs.insert("aria-disabled".into(), "true".into());
-                }
-                if widgets::boolean(node, "required") {
-                    attrs.insert("aria-required".into(), "true".into());
-                }
-                use meari::domain::radio_group::Orientation;
-                match widget.radio_orientation {
-                    Orientation::Horizontal => {
-                        attrs.insert("aria-orientation".into(), "horizontal".into());
-                    }
-                    Orientation::Vertical => {
-                        attrs.insert("aria-orientation".into(), "vertical".into());
-                    }
-                    Orientation::Unspecified => {}
-                }
-            }
-            "RadioGroupItem" => {
-                let item = widget
-                    .items
-                    .iter()
-                    .find(|item| item.path == path)
-                    .ok_or("radio item missing")?;
-                let selected = !widget.value.is_empty() && widget.value == item.value;
-                attrs.insert("type".into(), "button".into());
-                attrs.insert("role".into(), "radio".into());
-                attrs.insert("aria-checked".into(), selected.to_string());
-                attrs.insert(
-                    "data-state".into(),
-                    if selected { "checked" } else { "unchecked" }.into(),
-                );
-                attrs.insert("data-meari-radio-value".into(), item.value.clone());
-                attrs.insert(
-                    "tabindex".into(),
-                    if !item.disabled && widget.active.as_deref() == Some(path.as_str()) {
-                        "0"
-                    } else {
-                        "-1"
-                    }
-                    .into(),
-                );
-                if item.disabled {
-                    attrs.insert("disabled".into(), String::new());
-                    attrs.insert("aria-disabled".into(), "true".into());
-                }
-            }
-            "TabsList" => {
-                attrs.insert("role".into(), "tablist".into());
-                attrs.insert(
-                    "aria-orientation".into(),
-                    if widget.vertical {
-                        "vertical"
-                    } else {
-                        "horizontal"
-                    }
-                    .into(),
-                );
-            }
-            "TabsTrigger" | "AccordionTrigger" => {
-                let item = widget
-                    .items
-                    .iter()
-                    .find(|i| i.path == path)
-                    .ok_or("missing widget item")?;
-                let selected = widget.value == item.value;
-                if item.disabled {
-                    attrs.insert("disabled".into(), String::new());
-                    attrs.insert("aria-disabled".into(), "true".into());
-                }
-                if let Some(panel) = out.panels.get(&(widget.root.clone(), item.value.clone())) {
-                    attrs.insert("aria-controls".into(), ids[panel].clone());
-                }
-                attrs.insert(
-                    "data-state".into(),
-                    if selected { "active" } else { "inactive" }.into(),
-                );
-                if tag == "TabsTrigger" {
-                    attrs.insert("role".into(), "tab".into());
-                    attrs.insert("aria-selected".into(), selected.to_string());
-                    attrs.insert(
-                        "tabindex".into(),
-                        if widget.active.as_deref() == Some(&path) && !item.disabled {
-                            "0"
-                        } else {
-                            "-1"
-                        }
-                        .into(),
-                    );
-                } else {
-                    attrs.insert("aria-expanded".into(), selected.to_string());
-                }
-            }
-            "TabsContent" | "AccordionContent" => {
-                let value = widgets::string(node, "value")
-                    .or_else(|| item_value.clone())
-                    .ok_or("panel requires value")?;
-                let selected = widget.value == value;
-                attrs.insert(
-                    "role".into(),
-                    if tag == "TabsContent" {
-                        "tabpanel"
-                    } else {
-                        "region"
-                    }
-                    .into(),
-                );
-                attrs.insert(
-                    "data-state".into(),
-                    if selected { "active" } else { "inactive" }.into(),
-                );
-                if !selected {
-                    attrs.insert("hidden".into(), String::new());
-                }
-                if let Some(item) = widget.items.iter().find(|i| i.value == value) {
-                    attrs.insert("aria-labelledby".into(), ids[&item.path].clone());
-                }
-                attrs.insert("tabindex".into(), "0".into());
-            }
-            "DialogTrigger"
-            | "AlertDialogTrigger"
-            | "PopoverTrigger"
-            | "SelectTrigger"
-            | "DropdownMenuTrigger" => {
-                attrs.insert("aria-expanded".into(), is_open.to_string());
-                attrs.insert("aria-controls".into(), content_id.clone());
-                attrs.insert(
-                    "aria-haspopup".into(),
-                    match widget.family {
-                        Family::Select => "listbox",
-                        Family::Menu => "menu",
-                        _ => "dialog",
-                    }
-                    .into(),
-                );
-                attrs.insert(
-                    "data-state".into(),
-                    if is_open { "open" } else { "closed" }.into(),
-                );
-                if widget.family == Family::Select {
-                    attrs.insert("role".into(), "combobox".into());
-                }
-            }
-            "DialogContent"
-            | "AlertDialogContent"
-            | "PopoverContent"
-            | "SelectContent"
-            | "DropdownMenuContent" => {
-                attrs.insert(
-                    "role".into(),
-                    match widget.family {
-                        Family::Select => "listbox",
-                        Family::Menu => "menu",
-                        Family::AlertDialog => "alertdialog",
-                        _ => "dialog",
-                    }
-                    .into(),
-                );
-                attrs.insert(
-                    "data-state".into(),
-                    if is_open { "open" } else { "closed" }.into(),
-                );
-                attrs.insert("tabindex".into(), "-1".into());
-                if !is_open && !out.force_mounted.contains(&path) {
-                    attrs.insert("hidden".into(), String::new());
-                }
-                if [Family::Dialog, Family::AlertDialog].contains(&widget.family) {
-                    if widget.modal {
-                        attrs.insert("aria-modal".into(), "true".into());
-                    } else {
-                        attrs.remove("aria-modal");
-                    }
-                    if let Some(title) = descendant(node, "Title", &path) {
-                        attrs.insert("aria-labelledby".into(), ids[&title].clone());
-                    } else if !attrs.contains_key("aria-label") {
-                        return Err("modal content requires Title or aria-label".into());
-                    }
-                    if let Some(description) = descendant(node, "Description", &path) {
-                        attrs.insert("aria-describedby".into(), ids[&description].clone());
-                    }
-                }
-            }
-            "DialogOverlay" => {
-                if !is_open && !out.force_mounted.contains(&path) {
-                    attrs.insert("hidden".into(), String::new());
-                }
-                attrs.insert("aria-hidden".into(), "true".into());
-            }
-            "SelectItem" | "DropdownMenuItem" => {
-                let item = widget
-                    .items
-                    .iter()
-                    .find(|i| i.path == path)
-                    .ok_or("missing widget item")?;
-                attrs.insert(
-                    "role".into(),
-                    if tag == "SelectItem" {
-                        "option"
-                    } else {
-                        "menuitem"
-                    }
-                    .into(),
-                );
-                attrs.insert(
-                    "tabindex".into(),
-                    if widget.active.as_deref() == Some(&path) && !item.disabled {
-                        "0"
-                    } else {
-                        "-1"
-                    }
-                    .into(),
-                );
-                attrs.insert("aria-disabled".into(), item.disabled.to_string());
-                if tag == "SelectItem" {
-                    attrs.insert(
-                        "aria-selected".into(),
-                        (widget.value == item.value).to_string(),
-                    );
-                }
-            }
-            "SelectValue" => {
-                text_override = Some(if widget.value.is_empty() {
-                    widgets::string(node, "placeholder").unwrap_or_default()
-                } else {
-                    widget.value.clone()
-                });
-            }
-            _ => {}
-        }
-    }
+    widget_attrs::apply_widget_attributes(
+        tag,
+        node,
+        &path,
+        &item_value,
+        session,
+        ids,
+        out,
+        &mut attrs,
+        &mut text_override,
+    )?;
     if html_tag == "button" {
         attrs.entry("type".into()).or_insert("button".into());
     }
@@ -513,7 +347,7 @@ pub(super) fn visit(
         attributes: attrs,
         text_override: text_override.clone(),
         text_runs,
-        preserve_dirty_value: matches!(html_tag, "input" | "textarea")
+        preserve_dirty_value: matches!(html_tag, "input" | "textarea" | "select")
             && !attributes.iter().any(|attribute| attribute.name == "value"),
         controlled_checked: if html_tag == "input" {
             attributes
@@ -541,6 +375,7 @@ pub(super) fn visit(
                 child,
                 format!("{content_path}/{index}"),
                 item_value.clone(),
+                next_select_value.clone(),
                 session,
                 ids,
                 out,

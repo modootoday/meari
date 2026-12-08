@@ -72,6 +72,7 @@ pub(crate) fn lower(expression: &Expression<'_>) -> Result<CallbackHandler, Diag
         ));
     }
     let mut capture_prop = None;
+    let mut capture_path = Vec::new();
     let event_source = if arrow.params.items.is_empty() && call.arguments.is_empty() {
         CallbackSource::Action
     } else if arrow.params.items.is_empty() && call.arguments.len() == 1 {
@@ -81,14 +82,21 @@ pub(crate) fn lower(expression: &Expression<'_>) -> Result<CallbackHandler, Diag
                 "callback capture requires one explicit props string member",
             ));
         };
-        if argument.optional
-            || !matches!(&argument.object,Expression::Identifier(name) if name.name == "props")
-        {
+        if argument.optional {
             return Err(error(
                 "callback capture must reference props.name without optional execution",
             ));
         }
-        capture_prop = Some(argument.property.name.to_string());
+        if matches!(&argument.object, Expression::Identifier(name) if name.name == "props") {
+            capture_prop = Some(argument.property.name.to_string());
+        } else if let Expression::Identifier(item) = &argument.object {
+            capture_prop = Some(item.name.to_string());
+            capture_path.push(argument.property.name.to_string());
+        } else {
+            return Err(error(
+                "callback capture must reference props.name or item.field without optional execution",
+            ));
+        }
         CallbackSource::CapturedText
     } else {
         let [parameter] = arrow.params.items.as_slice() else {
@@ -142,7 +150,7 @@ pub(crate) fn lower(expression: &Expression<'_>) -> Result<CallbackHandler, Diag
             end: expression.span().end as usize,
         },
         capture_prop,
-        capture_path: Vec::new(),
+        capture_path,
     })
 }
 

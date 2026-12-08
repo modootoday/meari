@@ -68,21 +68,31 @@ pub(crate) fn validate_callbacks(component: &Component, callbacks: bool) -> Resu
                             _ => None,
                         })
                         .unwrap_or("text");
-                    let supported = ["Input", "input"].contains(&tag.as_str())
-                        && match binding.kind {
-                            meari::domain::input_event::InputKind::Text => {
-                                ["text", "search", "email", "url", "tel", "password", "range"]
+                    let supported = match binding.kind {
+                        meari::domain::input_event::InputKind::Text => {
+                            ["Input", "input"].contains(&tag.as_str())
+                                && ["text", "search", "email", "url", "tel", "password", "range"]
                                     .contains(&input_type)
-                            }
-                            meari::domain::input_event::InputKind::Checked => {
-                                input_type == "checkbox"
-                            }
-                            meari::domain::input_event::InputKind::Select
-                            | meari::domain::input_event::InputKind::Textarea
-                            | meari::domain::input_event::InputKind::Number
-                            | meari::domain::input_event::InputKind::Range
-                            | meari::domain::input_event::InputKind::Color => false,
-                        };
+                        }
+                        meari::domain::input_event::InputKind::Checked => {
+                            ["Input", "input"].contains(&tag.as_str()) && input_type == "checkbox"
+                        }
+                        meari::domain::input_event::InputKind::Select => {
+                            ["Select", "select"].contains(&tag.as_str())
+                        }
+                        meari::domain::input_event::InputKind::Textarea => {
+                            ["Textarea", "textarea"].contains(&tag.as_str())
+                        }
+                        meari::domain::input_event::InputKind::Number => {
+                            ["Input", "input"].contains(&tag.as_str()) && input_type == "number"
+                        }
+                        meari::domain::input_event::InputKind::Range => {
+                            ["Input", "input"].contains(&tag.as_str()) && input_type == "range"
+                        }
+                        meari::domain::input_event::InputKind::Color => {
+                            ["Input", "input"].contains(&tag.as_str()) && input_type == "color"
+                        }
+                    };
                     if !supported {
                         return Err(
                             "native source input kind requires a dedicated control adapter".into(),

@@ -5,8 +5,9 @@ pub mod adapter;
 pub mod port;
 
 pub use port::{
-    AvgCharWidthSource, ClientArea, ClientAreaError, GlContextHost, HostFallbacks, OsFamily,
-    OsPolicy, PlatformHost, WindowState,
+    AvgCharWidthSource, ClientArea, ClientAreaError, ClipboardPort, FileDialogOptions,
+    FileDialogPort, FileDropSupport, FileFilter, GlContextHost, HostFallbacks, OsFamily, OsPolicy,
+    PlatformHost, PlatformPortError, WindowState,
 };
 
 #[cfg(windows)]
@@ -101,6 +102,80 @@ impl OsPolicy for CurrentOs {
     fn request_terminate(&self, pid: u32) {
         LiveOs::default().request_terminate(pid)
     }
+}
+
+impl ClipboardPort for CurrentOs {
+    fn read_text(&self) -> Result<String, PlatformPortError> {
+        clipboard().read_text()
+    }
+    fn write_text(&self, text: &str) -> Result<(), PlatformPortError> {
+        clipboard().write_text(text)
+    }
+    fn read_mime(&self, mime: &str) -> Result<Vec<u8>, PlatformPortError> {
+        clipboard().read_mime(mime)
+    }
+    fn write_mime(&self, mime: &str, bytes: &[u8]) -> Result<(), PlatformPortError> {
+        clipboard().write_mime(mime, bytes)
+    }
+    fn available_mimes(&self) -> Result<Vec<String>, PlatformPortError> {
+        clipboard().available_mimes()
+    }
+}
+
+impl FileDialogPort for CurrentOs {
+    fn open_file(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<std::path::PathBuf, PlatformPortError> {
+        file_dialog().open_file(options)
+    }
+    fn open_files(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<Vec<std::path::PathBuf>, PlatformPortError> {
+        file_dialog().open_files(options)
+    }
+    fn save_file(
+        &self,
+        options: &FileDialogOptions,
+    ) -> Result<std::path::PathBuf, PlatformPortError> {
+        file_dialog().save_file(options)
+    }
+}
+
+impl FileDropSupport for CurrentOs {
+    fn supports_file_drop(&self) -> bool {
+        file_drop().supports_file_drop()
+    }
+    fn normalize_dropped_path(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<std::path::PathBuf, PlatformPortError> {
+        file_drop().normalize_dropped_path(path)
+    }
+}
+
+#[cfg(windows)]
+pub type CurrentClipboard = adapter::windows::clipboard::WindowsClipboard;
+#[cfg(not(windows))]
+pub type CurrentClipboard = adapter::clipboard::PortableClipboard;
+
+pub type CurrentFileDialog = adapter::file_dialog::NativeFileDialog;
+pub type CurrentFileDrop = adapter::file_drop::NativeFileDrop;
+
+/// Returns the clipboard adapter for the OS this binary was built for.
+pub fn clipboard() -> CurrentClipboard {
+    CurrentClipboard::default()
+}
+
+/// Returns the native file open/save dialog adapter for the OS this binary was built for.
+pub fn file_dialog() -> CurrentFileDialog {
+    CurrentFileDialog::default()
+}
+
+/// Returns the OS file-drop capability and normalization adapter for the current OS.
+pub fn file_drop() -> CurrentFileDrop {
+    CurrentFileDrop::default()
 }
 
 /// Lets the event loop run on a non-main thread where the OS backend requires opting in

@@ -6,20 +6,7 @@ use std::fmt::Write;
 pub fn emit(component: &Component, language: Language) -> Output {
     let mut code = String::new();
     let mut mappings = Vec::new();
-    let hooks = if component.hook_order.is_empty() {
-        crate::domain::hooks::ids(&component.root)
-            .into_iter()
-            .map(crate::domain::hooks::HookSlot::Id)
-            .chain(
-                component
-                    .states
-                    .iter()
-                    .map(|state| crate::domain::hooks::HookSlot::State(state.name.clone())),
-            )
-            .collect::<Vec<_>>()
-    } else {
-        component.hook_order.clone()
-    };
+    let hooks = super::hooks::effective_hooks(component);
     if component.client {
         code.push_str(match language {
             Language::Tsx => "\"use client\";\n",
@@ -33,6 +20,7 @@ pub fn emit(component: &Component, language: Language) -> Output {
         if !crate::domain::hooks::ids(&component.root).is_empty() {
             code.push_str("import { useId } from \"react\";\n");
         }
+        super::hooks::emit_tsx_hook_imports(component, &mut code);
         fn imports(
             node: &Node,
             names: &mut std::collections::BTreeMap<
@@ -85,7 +73,7 @@ pub fn emit(component: &Component, language: Language) -> Output {
                 )
                 .unwrap();
             }
-            let stateful = !component.states.is_empty();
+            let stateful = !component.states.is_empty() || !component.reducers.is_empty();
             writeln!(
                 code,
                 "}}\n\n#[allow({})]\npub fn {}(props: Props{}) -> {} {{",
@@ -104,6 +92,9 @@ pub fn emit(component: &Component, language: Language) -> Output {
             )
             .unwrap();
             for hook in &hooks {
+                if super::hooks::emit_rust_hook(component, hook, &mut code) {
+                    continue;
+                }
                 let crate::domain::hooks::HookSlot::State(name) = hook else {
                     if !component.hook_order.is_empty() {
                         let crate::domain::hooks::HookSlot::Id(name) = hook else {
@@ -135,6 +126,7 @@ pub fn emit(component: &Component, language: Language) -> Output {
                     },
                 });
             }
+            super::hooks::emit_rust_reducers(component, &mut code);
             code.push_str("    ");
             if stateful {
                 code.push_str("Ok(");
@@ -159,6 +151,9 @@ pub fn emit(component: &Component, language: Language) -> Output {
             )
             .unwrap();
             for hook in &hooks {
+                if super::hooks::emit_tsx_hook(component, hook, &mut code) {
+                    continue;
+                }
                 let crate::domain::hooks::HookSlot::State(name) = hook else {
                     let crate::domain::hooks::HookSlot::Id(name) = hook else {
                         unreachable!()
@@ -198,7 +193,9 @@ pub fn emit(component: &Component, language: Language) -> Output {
         &mut code,
         &mut mappings,
     );
-    if matches!(language, Language::Rust) && !component.states.is_empty() {
+    if matches!(language, Language::Rust)
+        && (!component.states.is_empty() || !component.reducers.is_empty())
+    {
         code.push(')');
     }
     code.push_str(match language {

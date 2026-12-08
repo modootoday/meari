@@ -12,6 +12,16 @@ pub struct InputHandler {
 }
 
 impl StateProgram {
+    pub fn input_expects_number(&self, binding: &InputStateBinding) -> bool {
+        self.definition
+            .states
+            .iter()
+            .find(|state| state.setter == binding.setter)
+            .is_some_and(|state| {
+                state.initial.kind() == crate::domain::component_state::StateType::Number
+            })
+    }
+
     pub fn input_handler(&self, binding: InputStateBinding) -> Result<InputHandler, String> {
         binding.validate(&self.definition.states)?;
         Ok(InputHandler {

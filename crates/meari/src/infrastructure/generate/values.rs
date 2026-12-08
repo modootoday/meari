@@ -327,6 +327,9 @@ pub(super) fn node(
         ) => {
             write!(code, "<{tag}").unwrap();
             for a in attributes {
+                if super::hooks::emit_tsx_carrier_attribute(a, props, code) {
+                    continue;
+                }
                 let emitted = if a.name == "onValueCommit" {
                     if let Value::Callback(handler) = &a.value {
                         format!("value => props.{}(value)", handler.prop)

@@ -111,6 +111,22 @@ impl LayoutPassState<'_> {
                     return output;
                 }
 
+                if *element_data.name.local == *"select" {
+                    return compute_leaf_layout(
+                        inputs,
+                        &node.layout_style(),
+                        resolve_calc_value,
+                        |_known_size, _available_space| taffy::Size {
+                            width: match inputs.available_space.width {
+                                AvailableSpace::Definite(limit) => limit.min(200.0),
+                                AvailableSpace::MinContent => 0.0,
+                                AvailableSpace::MaxContent => 200.0,
+                            },
+                            height: resolved_line_height.unwrap_or(16.0),
+                        },
+                    );
+                }
+
                 if *element_data.name.local == *"input" {
                     match element_data.attr(local_name!("type")) {
                         // if the input type is hidden, hide it
@@ -140,7 +156,10 @@ impl LayoutPassState<'_> {
                                 },
                             );
                         }
-                        None | Some("text" | "password" | "email" | "tel" | "url" | "search") => {
+                        None
+                        | Some(
+                            "text" | "password" | "email" | "tel" | "url" | "search" | "number",
+                        ) => {
                             return compute_leaf_layout(
                                 inputs,
                                 &node.layout_style(),

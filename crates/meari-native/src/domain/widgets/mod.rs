@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 mod controlled;
 #[cfg(test)]
 mod direction_tests;
+pub mod form_controls;
 mod reload;
 pub use controlled::OpenRequest;
+pub use form_controls::FormControlSpec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Family {

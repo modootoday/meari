@@ -1,11 +1,18 @@
 //! Inline retained 2D custom paint surface contracts composited in the same `anyrender` frame.
+pub(crate) mod compositor;
+
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, NodeId};
-use kurbo::{Affine, Rect};
+pub use kurbo::{self, Affine, Rect};
+pub use peniko;
+
+use crate::checked_recording::CheckedRecording;
+use compositor::CachedSurfaceScene;
+pub use compositor::SurfaceCacheKey;
 
 /// Per-frame geometry and invalidation metadata delivered to a custom paint surface callback.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,19 +28,48 @@ pub struct CustomPaintCommand {
 }
 
 /// Callback implemented by retained 2D custom paint surfaces.
+///
+/// Implementations emit vector commands in surface-local logical coordinates
+/// (`0..command.content_rect.width()`, `0..command.content_rect.height()`).
+/// The compositor automatically clips to the host element's content box (respecting
+/// border-radius and `dpi_scale`) and applies `dpi_scale` and `viewport_transform`.
 pub trait CustomPaintCallback: Send + Sync {
     fn paint(&self, scene: &mut impl PaintScene, command: &CustomPaintCommand);
 }
 
 type ErasedPaintFn = Arc<dyn Fn(&mut Scene, &CustomPaintCommand) + Send + Sync>;
+type CheckedPaintFn = Arc<dyn Fn(&CustomPaintCommand) -> Result<Scene, &'static str> + Send + Sync>;
 
-/// Registered custom 2D paint surface with erased scene callback and invalidation state.
-#[derive(Clone)]
+/// Registered custom 2D paint surface with erased scene callback, transform, and scene cache.
 pub struct CustomPaintSurface {
     pub surface_id: u64,
     pub node_id: Option<NodeId>,
     pub invalidation_tick: u64,
+    element_id: Option<String>,
+    viewport_transform: Affine,
     callback: ErasedPaintFn,
+    checked_callback: CheckedPaintFn,
+    cache: Arc<Mutex<Option<CachedSurfaceScene>>>,
+}
+
+impl Clone for CustomPaintSurface {
+    fn clone(&self) -> Self {
+        let cached = self
+            .cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone();
+        Self {
+            surface_id: self.surface_id,
+            node_id: self.node_id,
+            invalidation_tick: self.invalidation_tick,
+            element_id: self.element_id.clone(),
+            viewport_transform: self.viewport_transform,
+            callback: Arc::clone(&self.callback),
+            checked_callback: Arc::clone(&self.checked_callback),
+            cache: Arc::new(Mutex::new(cached)),
+        }
+    }
 }
 
 impl fmt::Debug for CustomPaintSurface {
@@ -41,6 +77,8 @@ impl fmt::Debug for CustomPaintSurface {
         f.debug_struct("CustomPaintSurface")
             .field("surface_id", &self.surface_id)
             .field("node_id", &self.node_id)
+            .field("element_id", &self.element_id)
+            .field("viewport_transform", &self.viewport_transform)
             .field("invalidation_tick", &self.invalidation_tick)
             .finish_non_exhaustive()
     }
@@ -52,39 +90,116 @@ impl CustomPaintSurface {
         node_id: Option<NodeId>,
         callback: C,
     ) -> Self {
+        let shared = Arc::new(callback);
+        let raw_cb = Arc::clone(&shared);
+        let checked_cb = shared;
         Self {
             surface_id,
             node_id,
             invalidation_tick: 0,
+            element_id: None,
+            viewport_transform: Affine::IDENTITY,
             callback: Arc::new(move |scene: &mut Scene, command: &CustomPaintCommand| {
-                callback.paint(scene, command);
+                raw_cb.paint(scene, command);
             }),
+            checked_callback: Arc::new(move |command: &CustomPaintCommand| {
+                let mut recording = CheckedRecording::default();
+                checked_cb.paint(&mut recording, command);
+                recording.finish()
+            }),
+            cache: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn from_erased(surface_id: u64, node_id: Option<NodeId>, callback: ErasedPaintFn) -> Self {
+        let checked_source = Arc::clone(&callback);
         Self {
             surface_id,
             node_id,
             invalidation_tick: 0,
+            element_id: None,
+            viewport_transform: Affine::IDENTITY,
             callback,
+            checked_callback: Arc::new(move |command: &CustomPaintCommand| {
+                let mut scene = Scene::new();
+                (checked_source)(&mut scene, command);
+                let mut recording = CheckedRecording::default();
+                recording.append_scene(scene, Affine::IDENTITY);
+                recording.finish()
+            }),
+            cache: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn with_element_id(mut self, element_id: impl Into<String>) -> Self {
+        self.element_id = Some(element_id.into());
+        self
+    }
+
+    pub fn with_viewport_transform(mut self, transform: Affine) -> Self {
+        self.viewport_transform = transform;
+        self
+    }
+
+    pub fn element_id(&self) -> Option<&str> {
+        self.element_id.as_deref()
+    }
+
+    pub fn set_element_id(&mut self, element_id: Option<String>) {
+        self.element_id = element_id;
+    }
+
+    pub fn viewport_transform(&self) -> Affine {
+        self.viewport_transform
+    }
+
+    pub fn set_viewport_transform(&mut self, transform: Affine) {
+        self.viewport_transform = transform;
     }
 
     pub fn invalidate(&mut self) -> u64 {
         self.invalidation_tick = self.invalidation_tick.wrapping_add(1);
+        self.clear_cache();
         self.invalidation_tick
+    }
+
+    pub fn clear_cache(&self) {
+        *self.cache.lock().unwrap_or_else(|err| err.into_inner()) = None;
     }
 
     pub fn paint(&self, scene: &mut Scene, command: &CustomPaintCommand) {
         (self.callback)(scene, command);
+    }
+
+    pub(crate) fn paint_cached_checked(
+        &self,
+        command: &CustomPaintCommand,
+    ) -> Result<Scene, &'static str> {
+        let key = SurfaceCacheKey::from_command(command);
+        {
+            let guard = self.cache.lock().unwrap_or_else(|err| err.into_inner());
+            if let Some(cached) = guard.as_ref()
+                && cached.key == key
+            {
+                return Ok(cached.scene.clone());
+            }
+        }
+        let recorded = (self.checked_callback)(command)?;
+        {
+            let mut guard = self.cache.lock().unwrap_or_else(|err| err.into_inner());
+            *guard = Some(CachedSurfaceScene {
+                key,
+                scene: recorded.clone(),
+            });
+        }
+        Ok(recorded)
     }
 }
 
 /// Registry of inline retained 2D custom paint surfaces keyed by `surface_id`.
 #[derive(Clone, Default, Debug)]
 pub struct CustomPaintRegistry {
-    surfaces: HashMap<u64, CustomPaintSurface>,
+    pub(crate) surfaces: HashMap<u64, CustomPaintSurface>,
 }
 
 impl CustomPaintRegistry {
@@ -105,6 +220,17 @@ impl CustomPaintRegistry {
         self.register(CustomPaintSurface::new(surface_id, node_id, callback))
     }
 
+    pub fn register_for_element<C: CustomPaintCallback + 'static>(
+        &mut self,
+        surface_id: u64,
+        element_id: impl Into<String>,
+        callback: C,
+    ) -> Option<CustomPaintSurface> {
+        self.register(
+            CustomPaintSurface::new(surface_id, None, callback).with_element_id(element_id),
+        )
+    }
+
     pub fn unregister(&mut self, surface_id: u64) -> Option<CustomPaintSurface> {
         self.surfaces.remove(&surface_id)
     }
@@ -121,6 +247,25 @@ impl CustomPaintRegistry {
         self.surfaces
             .get_mut(&surface_id)
             .map(CustomPaintSurface::invalidate)
+    }
+
+    pub fn set_viewport_transform(&mut self, surface_id: u64, transform: Affine) -> Option<Affine> {
+        let surface = self.surfaces.get_mut(&surface_id)?;
+        let previous = surface.viewport_transform();
+        surface.set_viewport_transform(transform);
+        Some(previous)
+    }
+
+    pub fn viewport_transform(&self, surface_id: u64) -> Option<Affine> {
+        self.surfaces
+            .get(&surface_id)
+            .map(CustomPaintSurface::viewport_transform)
+    }
+
+    pub fn clear_caches(&self) {
+        for surface in self.surfaces.values() {
+            surface.clear_cache();
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -165,8 +310,13 @@ pub fn paint_scene_checked_with_custom_surfaces(
     y_offset: u32,
     registry: &CustomPaintRegistry,
 ) -> Result<(), &'static str> {
-    let _ = registry;
-    crate::paint_scene_checked(scene, doc, scale, width, height, x_offset, y_offset)
+    crate::paint_scene_observed_into(
+        scene,
+        doc,
+        (scale, width, height, x_offset, y_offset),
+        None,
+        Some(registry),
+    )
 }
 
 /// Prepare a checked [`Scene`] with custom paint surfaces registered in `registry`.
@@ -179,62 +329,11 @@ pub fn prepare_scene_checked_with_custom_surfaces(
     y_offset: u32,
     registry: &CustomPaintRegistry,
 ) -> Result<Scene, &'static str> {
-    let _ = registry;
-    crate::prepare_scene_checked(doc, scale, width, height, x_offset, y_offset)
+    crate::checked_recording::prepare_scene_checked_with_custom_surfaces(
+        doc, scale, width, height, x_offset, y_offset, registry,
+    )
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use anyrender::ImageRenderer as _;
-    use peniko::{Color, Fill};
-
-    struct TestSurface;
-
-    impl CustomPaintCallback for TestSurface {
-        fn paint(&self, scene: &mut impl PaintScene, command: &CustomPaintCommand) {
-            scene.fill(
-                Fill::NonZero,
-                command.viewport_transform,
-                Color::BLACK,
-                None,
-                &command.content_rect,
-            );
-        }
-    }
-
-    #[test]
-    fn registry_erases_callback_into_scene_and_tracks_invalidations() {
-        let mut registry = CustomPaintRegistry::new();
-        assert!(registry.is_empty());
-        registry.register_callback(7, Some(NodeId::from_u64(1)), TestSurface);
-        assert_eq!(registry.len(), 1);
-        assert_eq!(registry.invalidate(7), Some(1));
-
-        let surface = registry.get(7).unwrap();
-        let command = CustomPaintCommand {
-            surface_id: 7,
-            node_id: NodeId::from_u64(1),
-            clip_rect: Rect::new(0.0, 0.0, 32.0, 32.0),
-            content_rect: Rect::new(0.0, 0.0, 32.0, 32.0),
-            viewport_size: (32, 32),
-            dpi_scale: 1.0,
-            viewport_transform: Affine::IDENTITY,
-            invalidation_tick: surface.invalidation_tick,
-        };
-        let mut scene = Scene::new();
-        surface.paint(&mut scene, &command);
-        assert_eq!(scene.commands.len(), 1);
-
-        let mut doc = blitz_html::HtmlDocument::from_html(
-            "<!doctype html><html><body><div>ok</div></body></html>",
-            blitz_dom::DocumentConfig::default(),
-        );
-        doc.resolve(0.0);
-        let prepared =
-            prepare_scene_checked_with_custom_surfaces(&mut doc, 1.0, 64, 64, 0, 0, &registry)
-                .unwrap();
-        assert!(!prepared.commands.is_empty());
-        let _renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(64, 64);
-    }
-}
+#[path = "tests.rs"]
+mod tests;

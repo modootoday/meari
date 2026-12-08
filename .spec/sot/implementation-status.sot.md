@@ -4,7 +4,7 @@ title: Implementation status (React + Tailwind on Native/Web)
 status: draft
 verify: cargo xtask visual-test
 created: 2026-10-29
-updated: 2026-10-30
+updated: 2026-12-08
 rel:
   governs: [crates/meari-visual]
 ---
@@ -17,7 +17,7 @@ rel:
 
 
 Evidence: `cargo xtask visual-test` (Native blitz/vello_cpu offscreen vs headless Chrome, same Tailwind v4.3.3 CSS).
-Fixtures in `crates/meari-visual/fixtures/{supported,gaps}`. Last run 2026-10-30: 48 MATCH, 0 MISMATCH, 0 KNOWN-GAP (48 fixtures).
+Fixtures in `crates/meari-visual/fixtures/{supported,gaps}`. Wave 3 full run 2026-12-08 (Windows 11 host, Tailwind v4.3.3, pinned Noto cache, 58 fixtures total: 57 supported + 1 gap, `--gate advisory`, exit `0`): **56 MATCH, 1 ADVISORY, 1 KNOWN-GAP, 0 MISMATCH, 0 LAYOUT-MISMATCH, 0 ERROR** (all 52 prior supported fixtures MATCH; of 5 new `[[adr:meari/20261207233504]]` supported fixtures, `inline-canvas-container` 0.283%, `react-controlled-form-inputs` 0.152%, `react-object-list-map` 0.273%, `react-use-context` 0.352% MATCH, and `react-use-reducer-payload` 0.591% ADVISORY glyph AA with equal layout; `gaps/react-native-form-chrome` 2.587% KNOWN-GAP tracks native `<select>` label/chevron, `<input type="color">` swatch, and unstyled `<input type="range">` OS chrome). No `.tolerance` files were raised.
 This is automated pixel comparison only; **no human visual check, no Windows, no real wasm-bindgen glue run**.
 
 ### CI (GitHub Actions, `.github/workflows/ci.yml`)
@@ -76,12 +76,14 @@ run 41013921431(dab9c74) 원인 기록:
 | design components Card/Button with variant/size | 구현됨 (`asChild` rejected) | app-card-dashboard, tests/environment/dom.rs |
 | `cond && <El/>` | 구현됨 (lowered to `hidden`) | react-conditional, tests/sources/jsx_text.rs |
 | literal array `.map` | 부분 (static string arrays, unique keys, ≤1024) | react-static-list-map |
-| dynamic `.map` over state | 부분 (dense non-empty string-array state, keyed; setter with full array literal re-expands; `[...xs, "lit"]` append and `xs.filter(x => x !== "lit")` remove (direct or updater) on the setter's own state; duplicate keys after append are rejected at dispatch with state unchanged; object items, computed items (e.g. input text) and other filter predicates rejected; 0.424% / append-filter 0.794% glyph AA tolerance 0.9%) | supported/react-state-list-map, supported/react-list-append-filter, tests/hooks/state_list_map.rs |
-| ternary `cond ? <A/> : <B/>` | 구현됨 (both branches JSX elements, lowered to `hidden`; 0.040%) | supported/react-ternary, tests/hooks/ternary.rs |
-| controlled input (`value` + `onChange`) | 구현됨 (0.277%) | supported/react-controlled-input |
-| useReducer | 구현됨 (부분): module-level `function reducer(state, action)`; branch chosen at compile time by literal action (`"x"` or `{ type: "x" }`) via ternary chains, `if` returns, `switch(action / action.type)` with fall-through/default; branch lowered to a state updater. Payload actions (`action.by`), non-literal dispatch, reducers reading free variables, and actions reaching `throw` are rejected (0.042% / 0.410%) | supported/react-use-reducer, supported/react-use-reducer-switch, meari-native/tests/hooks/use_reducer.rs |
+| dynamic `.map` over state | 구현됨 (부분): dense non-empty string-array state (`[...xs, "lit"]` append, `xs.filter(x => x !== "lit")` remove, duplicate keys rejected at dispatch; 0.438% / append-filter 0.735% glyph AA tolerance 0.9%) 및 keyed object-array `.map()` (`items.map(item => <... key={item.id}>{item.label}</...>)`, scalar fields, active styling, item-keyed click dispatch; 0.273% MATCH, [[adr:meari/20261207233504]]). Computed items and arbitrary filter/map expressions remain rejected with diagnostics | supported/react-state-list-map, supported/react-list-append-filter, supported/react-object-list-map (0.273% MATCH), tests/hooks/state_list_map.rs, tests/canvas_events_headless_showcase.rs |
+| ternary `cond ? <A/> : <B/>` | 구현됨 (both branches JSX elements, lowered to `hidden`; 0.050%) | supported/react-ternary, tests/hooks/ternary.rs |
+| controlled form inputs (`value` + `onChange` + `onBlur`) | 부분: `<input>` text/checkbox (0.269% MATCH) 및 `<select>`, `<textarea>`, `<input type="number"|"range"|"color">` TSX/IR/state/normalization/DOM-patch 구현 완료 (`InputKind`, `InputPayload::Number`, `FormControlSpec`, [[adr:meari/20261207233504]]). Native visual parity: `<textarea>` 및 `<input type="number">` 0.152% MATCH; native `<select>` 텍스트·화살표, `<input type="color">` 스와치, unstyled `<input type="range">` OS 크롬은 `gaps/react-native-form-chrome` (2.587% KNOWN-GAP)으로 추적 | supported/react-controlled-input, supported/react-controlled-form-inputs (0.152% MATCH), gaps/react-native-form-chrome (2.587% KNOWN-GAP), tests/react_hooks_and_forms_markup.rs, tests/canvas_events_headless_showcase.rs |
+| useReducer | 구현됨 (부분): module-level `function reducer(state, action)`; literal actions (`"x"`, `{ type: "x" }`, 0.037% / 0.185%) 및 typed scalar payload actions (`dispatch({ type: "select", id: "..." })` / numeric step payload via `ReducerSpec` + `StateUpdate::DispatchPayload`; 0.591% ADVISORY glyph AA on Windows with equal layout, [[adr:meari/20261207233504]]). Unsupported dynamic expressions, reducers reading free variables, and actions reaching `throw` remain rejected with source diagnostics | supported/react-use-reducer, supported/react-use-reducer-switch, supported/react-use-reducer-payload (0.591% ADVISORY), meari-native/tests/hooks/use_reducer.rs, tests/canvas_events_headless_showcase.rs |
 | useEffect with deps `[x]` or cleanup | 미구현 (거부: "only mount-only useEffect(..., []) supported" / "effect body supports only state setter calls"). 설계 한계: effects are folded into initial state at compile time; there is no runtime effect scheduler to re-run on dep change or call cleanup | parse rejection |
-| useRef / useContext / createContext | 미구현 (import rejected). 설계 한계: no ref objects (DOM handles) and no provider tree in the static lowering; needs a runtime hook layer | parse rejection |
+| createContext / useContext | 구현됨 (부분): static `<Ctx.Provider value={...}>` provider tree propagation read by `useContext(Ctx)` (`ContextDeclaration`, `ContextProvider`, `ContextConsumer`, `HookSlot::Context`; 0.352% MATCH, [[adr:meari/20261207233504]]). Dynamic runtime context subscriptions and non-static provider trees remain rejected | supported/react-use-context (0.352% MATCH), tests/canvas_events_headless_showcase.rs |
+| useRef | 구현됨 (부분): declarative `useRef(initial)` element / value / custom-paint surface handle bindings (`RefBinding`, `RefKind::{Element, Value, CustomPaint}`, `HookSlot::Ref`, `InteractiveDocument::ref_node_id`, [[adr:meari/20261207233504]]). Unrestricted mutable heap escape remains rejected | [[adr:meari/20261207233504]], tests/react_hooks_and_forms_markup.rs, tests/canvas_events_headless_showcase.rs |
+| interactive JSX event bindings | 구현됨 (계약·파서·디스패치): `onPointerDown`, `onPointerMove`, `onPointerUp`, `onPointerCancel`, `onWheel`, `onKeyDown`, `onKeyUp` (`InteractiveEventBinding`, `InteractiveDocument` pointer capture / modifier-aware wheel & key `prevent_default` / cursor / file-drop, [[adr:meari/20261207233504]]) | [[adr:meari/20261207233504]], tests/canvas_events_headless_showcase.rs |
 | useEffect | 부분 (mount-only `[]`, setter literal/toggle/add, 0.008%) | supported/react-use-effect, meari/tests/hooks/use_effect.rs, meari-native/tests/hooks/use_effect.rs |
 | HTML form/a/code/blockquote/figure/small etc. | 구현됨 | form-tag, html-* |
 | input `defaultValue` | 구현됨 | app-form |
@@ -90,8 +92,17 @@ run 41013921431(dab9c74) 원인 기록:
 | inline content width rounding (1/64px LayoutUnit, Chrome FromFloatCeil) | 구현됨 (vendored blitz-dom in crates/meari-dom, [[adr:meari/20261030035135]]) | app-list, layout_unit_tests |
 | `<progress>` | 구현 (native/fallback 두 모양, 0.000%) | supported/html-progress, tests/rendering/html_progress.rs |
 
+### Native Runtime, Custom Paint & Platform Ports
 
-### Examples status (every fixture, run 2026-10-30)
+| Feature | Status | Evidence |
+|---|---|---|
+| inline retained 2D custom paint (`CustomPaintSurface`) | 구현됨 (계약·합성·렌더러 통합): `CustomPaintCommand`, `CustomPaintCallback`, `CustomPaintSurface`, `CustomPaintRegistry`, `paint_scene_with_custom_surfaces`, `NativeRenderer` / `InteractiveDocument` registration & canvas-only repaint without Stylo restyle (0.283% MATCH, [[adr:meari/20261207233504]]) | supported/inline-canvas-container (0.283% MATCH), `crates/meari-paint/src/custom_paint/mod.rs`, tests/canvas_events_headless_showcase.rs |
+| headless layout & style snapshot (`ComputedTreeSnapshot`) | 구현됨: `BaseDocument::computed_tree_snapshot()` in `meari-dom`, `headless_computed_tree` / `HtmlDocument::resolve_and_snapshot` in `meari-html`, and `InteractiveDocument::computed_tree_snapshot()` export serializable `LayoutRect`, `EdgeSizes`, `CornerRadii`, `RgbaColor`, `TypographySnapshot`, `FlexGridSnapshot`, and `TransformMatrix2D` without requiring a live window ([[adr:meari/20261207233504]]) | `crates/meari-dom/src/computed_snapshot/mod.rs`, `crates/meari-html/src/headless.rs`, tests/canvas_events_headless_showcase.rs |
+| interactive pointer/wheel/keyboard/capture/cursor events | 구현됨: `PointerEventData`, `WheelEventData`, `KeyEventData`, `CursorKind`, `FileDropEvent`, `InteractiveEventBinding` + `InteractiveDocument` pointer capture, modifier-aware wheel/key `prevent_default`, dynamic `winit::cursor::CursorIcon`, and file-drop forwarding ([[adr:meari/20261207233504]]) | `crates/meari/src/domain/host_boundary/interaction_events.rs`, `crates/meari-native/src/infrastructure/document/ui_events/mod.rs`, tests/canvas_events_headless_showcase.rs |
+| OS clipboard, file-dialog (Open/Save-As), and file-drop ports | 구현됨: `ClipboardPort` (`arboard` + Win32 custom MIME), `FileDialogPort` (`rfd` open/save_as + `FileSaver`/`DialogFilePicker`), `FileDropSupport`, and `PlatformPortError` confined to `meari-platform` ([[adr:meari/20261207233504]]) | `crates/meari-platform/src/port/mod.rs`, `crates/meari-native/src/application/file_picker.rs`, tests/canvas_events_headless_showcase.rs |
+
+
+### Examples status (every fixture, Wave 3 run 2026-12-08)
 
 | Example (fixture) | Set | Status | Diff % | Threshold | Evidence test |
 |---|---|---|---|---|---|
@@ -143,14 +154,24 @@ run 41013921431(dab9c74) 원인 기록:
 | react-use-reducer-switch | supported | MATCH | 0.410% | 0.500% | meari-native tests/hooks/use_reducer.rs |
 | tw-group-peer | supported | MATCH | 1.271% | 1.300% | visual-test pixel diff (bbox equal) |
 | tw-peer-checked | supported | MATCH | 0.350% | 0.500% | fixed 2026-10-30 |
+| inline-canvas-container | supported | MATCH | 0.283% | 0.500% | inline custom-paint container clip + overlay layout; tests/canvas_events_headless_showcase.rs |
+| react-controlled-form-inputs | supported | MATCH | 0.152% | 0.500% | controlled `<textarea>` + `<input type="number">`; tests/react_hooks_and_forms_markup.rs, tests/canvas_events_headless_showcase.rs |
+| react-native-form-chrome | gap | KNOWN-GAP | 2.587% | 0.500% | native `<select>` label/chevron, `<input type="color">` swatch, and unstyled `<input type="range">` OS chrome remain native paint gaps |
+| react-object-list-map | supported | MATCH | 0.273% | 0.500% | keyed object-array `.map()` with scalar fields; tests/canvas_events_headless_showcase.rs |
+| react-use-context | supported | MATCH | 0.352% | 0.500% | `createContext` / `Provider` / `useContext` propagation; tests/canvas_events_headless_showcase.rs |
+| react-use-reducer-payload | supported | ADVISORY | 0.591% | 0.500% | layout equal; glyph AA diff on Windows across 4 buttons + 2 labels; tests/canvas_events_headless_showcase.rs |
+| script-arabic | supported | MATCH | 0.378% | 0.800% | visual-test pixel diff (Noto Sans Arabic) |
+| script-devanagari | supported | MATCH | 0.613% | 0.800% | visual-test pixel diff (Noto Sans Devanagari) |
+| script-hebrew | supported | MATCH | 0.572% | 0.800% | visual-test pixel diff (Noto Sans Hebrew) |
+| script-thai | supported | MATCH | 0.376% | 0.800% | visual-test pixel diff (Noto Sans Thai) |
 
 ### Official React / Tailwind docs examples not covered
-Inventory 2026-10-30 (react.dev Learn/Reference, tailwindcss.com docs). Order = 영향 큰 순, status as of this run:
-- React react.dev "Extracting State Logic into a Reducer" / useReducer reference counter: 처리됨 (string + `{type}` actions; payload actions 미구현).
-- React "Updating Arrays in State" (add with spread, remove with filter): 처리됨 for string literals; object items / map-replace / insert-at-index 미구현.
-- React "Rendering Lists" with object items (`people.map(person => <li key={person.id}>{person.name}</li>)`): 미구현 — static object-array literal and object-list state rejected ("only string/bool literals…", "repeat state source requires a non-empty string array literal").
+Inventory 2026-12-08 (react.dev Learn/Reference, tailwindcss.com docs). Order = 영향 큰 순, status as of this run:
+- React react.dev "Extracting State Logic into a Reducer" / useReducer reference counter: 처리됨 (string, `{type}`, and typed scalar payload actions; arbitrary dynamic payload expressions and free-variable reducers remain rejected).
+- React "Updating Arrays in State" (add with spread, remove with filter): 처리됨 for string literals; map-replace / insert-at-index / arbitrary object mutations 미구현.
+- React "Rendering Lists" with object items (`items.map(item => <div key={item.id}>{item.label}</div>)`): 처리됨 for typed scalar record arrays (`[[adr:meari/20261207233504]]`, `react-object-list-map` 0.273% MATCH); arbitrary nested/computed transforms remain rejected.
 - React "Synchronizing with Effects" (deps, cleanup): 미구현 (see table).
-- React useRef (focus input, counter ref), useContext ("Passing Data Deeply with Context"): 미구현.
+- React `useRef` / `useContext` ("Passing Data Deeply with Context"): static `createContext`/`Provider`/`useContext` propagation (`react-use-context` 0.352% MATCH) and declarative `useRef` handle bindings implemented (`[[adr:meari/20261207233504]]`); dynamic runtime subscriptions and arbitrary mutable ref escapes 미구현.
 - React custom hooks, async data fetching, Suspense/lazy, portals, forwardRef: 미구현.
 - Tailwind `group-*`/`peer-*`: 처리됨 (`peer-checked` 포함, 2026-10-30).
 - Tailwind transitions/animations, indeterminate progress, 15px classic scrollbars: 방침 기록 (see table), not pixel-compared.

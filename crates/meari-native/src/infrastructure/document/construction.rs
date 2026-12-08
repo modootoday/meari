@@ -118,7 +118,7 @@ impl InteractiveDocument {
         let source_schema = meari::domain::source_schema::SourceSchema::from_component(&source)?;
         let source = crate::application::bind(&source, &BTreeMap::new())?;
         crate::application::state_program::validate(&source)?;
-        let state_program = if source.states.is_empty() {
+        let state_program = if source.states.is_empty() && source.reducers.is_empty() {
             None
         } else {
             Some(super::super::state_program::mount(source.clone())?)
@@ -183,6 +183,7 @@ impl InteractiveDocument {
             file_requests: Vec::new(),
             checked_values: BTreeMap::new(),
             elements: markup.elements,
+            refs: markup.refs,
             responsive: None,
             environment_timings: Default::default(),
             media_bindings: None,
@@ -198,6 +199,7 @@ impl InteractiveDocument {
             application: None,
             application_generation: 0,
             application_definition_revision: 0,
+            interaction: Default::default(),
         };
         document.focus_initial_controlled_overlays()?;
         Ok(document)
@@ -255,6 +257,66 @@ impl InteractiveDocument {
         &self.elements
     }
 
+    pub fn refs(&self) -> &BTreeMap<String, String> {
+        &self.refs
+    }
+
+    pub fn ref_path(&self, name: &str) -> Option<&str> {
+        self.refs.get(name).map(String::as_str)
+    }
+
+    pub fn ref_node_id(&self, name: &str) -> Option<blitz_dom::NodeId> {
+        let path = self.ref_path(name)?;
+        let id = self.path_id(path)?;
+        self.renderer.document.get_element_by_id(id)
+    }
+
+    pub fn register_custom_surface_for_ref<C: blitz_paint::CustomPaintCallback + 'static>(
+        &mut self,
+        surface_id: u64,
+        ref_name: &str,
+        callback: C,
+    ) -> Result<Option<blitz_paint::CustomPaintSurface>, String> {
+        let node_id = self
+            .ref_node_id(ref_name)
+            .ok_or_else(|| format!("missing DOM node for ref `{ref_name}`"))?;
+        Ok(self
+            .renderer
+            .register_custom_surface_callback(surface_id, Some(node_id), callback))
+    }
+
+    pub fn register_custom_surface_for_element<C: blitz_paint::CustomPaintCallback + 'static>(
+        &mut self,
+        surface_id: u64,
+        element_id: impl Into<String>,
+        callback: C,
+    ) -> Option<blitz_paint::CustomPaintSurface> {
+        self.renderer
+            .register_custom_surface_for_element(surface_id, element_id, callback)
+    }
+
+    pub fn set_custom_surface_transform(
+        &mut self,
+        surface_id: u64,
+        transform: blitz_paint::custom_paint::Affine,
+    ) -> Result<blitz_paint::custom_paint::Affine, String> {
+        self.renderer
+            .set_custom_surface_transform(surface_id, transform)
+    }
+
+    pub fn invalidate_custom_surface(&mut self, surface_id: u64) -> Option<u64> {
+        self.renderer.invalidate_custom_surface(surface_id)
+    }
+
+    pub fn rasterize_custom_surface_update(&mut self) -> Result<Vec<u8>, String> {
+        self.renderer
+            .rasterize_custom_surface_update(&self.viewport)
+    }
+
+    pub fn computed_tree_snapshot(&self) -> blitz_dom::ComputedTreeSnapshot {
+        self.renderer.document.computed_tree_snapshot()
+    }
+
     /// Replace compiled CSS without recreating nodes, widget state, input or focus.
     pub fn replace_stylesheet(&mut self, css: &str) -> Result<(), String> {
         self.renderer.validate_asset_css(css)?;
@@ -301,11 +363,9 @@ impl InteractiveDocument {
         if self.has_text_callback(path) {
             return self.enqueue_callback_text(path, value);
         }
-        if self.state_inputs.contains_key(path) {
-            return self.dispatch_source_input(
-                path,
-                &meari::domain::input_event::InputPayload::Text(value.into()),
-            );
+        if let Some(binding) = self.state_inputs.get(path).cloned() {
+            let payload = self.normalize_text_input_payload(path, &binding, value)?;
+            return self.dispatch_source_input(path, &payload);
         }
         let element = self
             .elements
@@ -342,4 +402,38 @@ impl InteractiveDocument {
         self.renderer.document.resolve(0.0);
         Ok(())
     }
+
+    pub(super) fn normalize_text_input_payload(
+        &self,
+        path: &str,
+        binding: &meari::domain::input_event::InputStateBinding,
+        raw: &str,
+    ) -> Result<meari::domain::input_event::InputPayload, String> {
+        let numeric_state = self
+            .state_program
+            .as_ref()
+            .is_some_and(|program| program.input_expects_number(binding));
+        if let Some(node) = node_at_path(&self.source.root, path)
+            && let Some(spec) = crate::domain::widgets::FormControlSpec::from_node(node)
+        {
+            return spec.normalize_payload(raw, numeric_state);
+        }
+        Ok(meari::domain::input_event::InputPayload::Text(raw.into()))
+    }
+}
+
+fn node_at_path<'a>(root: &'a meari::domain::Node, path: &str) -> Option<&'a meari::domain::Node> {
+    let mut segments = path.split('/');
+    if segments.next() != Some("0") {
+        return None;
+    }
+    let mut current = root;
+    for segment in segments {
+        let index: usize = segment.parse().ok()?;
+        let meari::domain::NodeKind::Element { children, .. } = &current.kind else {
+            return None;
+        };
+        current = children.get(index)?;
+    }
+    Some(current)
 }

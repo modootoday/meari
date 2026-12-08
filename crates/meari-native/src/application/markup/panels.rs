@@ -69,6 +69,8 @@ pub fn build(component: &Component, session: &Session) -> Result<Markup, String>
         html: String::new(),
         classes: String::new(),
         elements: Vec::new(),
+        refs: BTreeMap::new(),
+        interactive_events: BTreeMap::new(),
         panels: BTreeMap::new(),
         force_mounted: mount::collect(&component.root)?,
     };
@@ -107,6 +109,7 @@ pub fn build(component: &Component, session: &Session) -> Result<Markup, String>
     visit(
         &component.root,
         "0".into(),
+        None,
         None,
         session,
         &ids,
