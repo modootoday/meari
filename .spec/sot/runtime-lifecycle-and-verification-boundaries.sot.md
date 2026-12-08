@@ -3,7 +3,7 @@ id: sot:meari/runtime-lifecycle-and-verification-boundaries
 title: Runtime lifecycle and verification boundaries
 status: active
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-08T06:41:39Z
 verify: manual
 ---
 # Runtime lifecycle and verification boundaries
@@ -38,4 +38,4 @@ Portable media-state tests execute locally. New Web DOM scenarios are type-check
 
 `ModuleProgram` owns source component instances separately from its renderer projection. Native `from_module_program` connects that projection to the same persistent component patch helper used by single-source state. DOM success precedes state publication. Engine/AccessKit/CLI input routes retain the owning module instance. Regression execution covers child state, props, dirty input/focus/accessibility, actual CPU raster and failed DOM patch non-publication.
 
-Web `mount_modules` owns module state and click listeners; `module_snapshot` returns all instance states and `update_module_props` patches before publishing. These new Web scenarios have WASM type-check coverage; actual browser execution remains pending. Typed Web input, ReactNode/callback slots, keyed lists, graph source replacement/HMR and generated graph application bundles remain incomplete. See [consumer integration](consumer-integration.md).
+Web `mount_modules` owns module state and click listeners; `module_snapshot` returns all instance states and `update_module_props` patches before publishing. These new Web scenarios have WASM type-check coverage; actual browser execution remains pending. Typed Web input, ReactNode/callback slots, keyed lists, graph source replacement/HMR and generated graph application bundles remain incomplete. See [[guide:meari/consuming-meari-from-a-rust-application]].

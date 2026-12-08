@@ -384,6 +384,12 @@ fn parse_source(source: &str, local_modules: bool) -> Result<Component, Diagnost
         refs,
         contexts,
         reducers: Vec::new(),
+        effects: Vec::new(),
+        memos: Vec::new(),
+        callbacks: Vec::new(),
+        custom_hooks: Vec::new(),
+        forward_refs: Vec::new(),
+        error_boundaries: Vec::new(),
         client: !parsed.program.directives.is_empty(),
         name: f
             .id

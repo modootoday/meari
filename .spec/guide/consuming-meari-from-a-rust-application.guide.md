@@ -3,7 +3,7 @@ id: guide:meari/consuming-meari-from-a-rust-application
 title: Consuming Meari from a Rust application
 status: active
 created: 2026-10-29
-updated: 2026-10-29
+updated: 2026-12-08T06:41:38Z
 ---
 # Consuming Meari from a Rust application
 
@@ -11,11 +11,11 @@ Meari accepts bounded TSX UI declarations and canonical Rust construction code. 
 
 ## Start with existing fixtures
 
-Use [mixed-hooks.tsx](../crates/meari/fixtures/mixed-hooks.tsx) for the smallest shared HTML/useId/useState/click path, or [state-counter.tsx](../crates/meari/fixtures/state-counter.tsx) for tested Button/Input state, disabled and uncontrolled input retention. Preserve a failing original snippet when extending support.
+Use [mixed-hooks.tsx](../../crates/meari/fixtures/mixed-hooks.tsx) for the smallest shared HTML/useId/useState/click path, or [state-counter.tsx](../../crates/meari/fixtures/state-counter.tsx) for tested Button/Input state, disabled and uncontrolled input retention. Preserve a failing original snippet when extending support.
 
 Supported declarations include exported components with typed string/bool/Array and Action/Text callback props, relative named component graphs, a returned element tree, boolean prop predicates, bounded primitive useState slots, useId and ordered mixed hooks. The keyed string-array map profile below has Core, Native and actual browser execution coverage. Scalar setter expressions and functional string/number/bool updaters have distinct captured/current-state semantics. General package/module execution, arbitrary function bodies, conditions, unrestricted maps, useReducer/ref/memo/callback/effects and full React semantics are unfinished. A recognized shadcn import/component name does not prove its renderer/props/interactions exist on every target.
 
-The text/checked source fixture [input-state.tsx](../crates/meari/fixtures/input-state.tsx) has executed Core conversion/dispatch coverage. Native regression coverage now checks actual text/checkbox properties and typed state, retained text focus/accessibility, engine keyboard and AccessKit SetValue. Web currently rejects typed source input. Controlled HMR, recovery-failure poison, composition/selection and actual OS acceptance need further scenarios; this is not a complete product editor.
+The text/checked source fixture [input-state.tsx](../../crates/meari/fixtures/input-state.tsx) has executed Core conversion/dispatch coverage. Native regression coverage now checks actual text/checkbox properties and typed state, retained text focus/accessibility, engine keyboard and AccessKit SetValue. Web currently rejects typed source input. Controlled HMR, recovery-failure poison, composition/selection and actual OS acceptance need further scenarios; this is not a complete product editor.
 
 ## Conversion and diagnostics
 
@@ -39,11 +39,11 @@ Use the consuming project's approved shared CSS/token file and source-owned SVG 
 
 ## Build and run
 
-`meari_builder::application::build::execute(BuildRequest)` and `meari-builder build REQUEST.json` load a declared ProjectRequest file inventory, AppConfiguration and trusted host tool registrations. The current canonical integration example is [real_apps.rs](../crates/meari-builder/tests/real_apps.rs); it constructs a TSX/CSS/app.json project and Native/Web targets. Register absolute cargo/rustc/Trunk/bindgen paths with verified hashes outside editable source. Existing tools/caches can be reused; installing tools and heavy builds need the host's resource coordination.
+`meari_builder::application::build::execute(BuildRequest)` and `meari-builder build REQUEST.json` load a declared ProjectRequest file inventory, AppConfiguration and trusted host tool registrations. The current canonical integration example is [real_apps/main.rs](../../crates/meari-builder/tests/real_apps/main.rs); it constructs a TSX/CSS/app.json project and Native/Web targets. Register absolute cargo/rustc/Trunk/bindgen paths with verified hashes outside editable source. Existing tools/caches can be reused; installing tools and heavy builds need the host's resource coordination.
 
 Generated Native apps use the same factory for GUI and `--snapshot --action NODE_PATH`. Generated Web apps retain WebDocument; Trunk produces the WASM loader. `meari-builder serve STORE_ROOT PORT SECONDS` serves a verified current Web publication on loopback. Actual Native+Web build and Native headless state/render/accessibility have execution evidence, while the latest Web input/host/HMR scenarios still need actual browser acceptance. A published build is not proof that both running hosts acknowledged a frame.
 
-Retained source/application prepare/commit/rollback APIs and their limits are described in [runtime-lifecycle.md](runtime-lifecycle.md). Browser editor transport and synchronized Native/Web HMR remain integration work.
+Retained source/application prepare/commit/rollback APIs and their limits are described in [[sot:meari/runtime-lifecycle-and-verification-boundaries]]. Browser editor transport and synchronized Native/Web HMR remain integration work.
 
 ## Report a consumer blocker
 
@@ -96,7 +96,7 @@ Actual browser delivery, the original consumer UI's complete CSS/fonts/SVGs, dyn
 
 `application::host_callbacks::HostCallbacks` provides scoped opaque Action/Text bindings to the existing PluginRegistry. The host owns payload construction and local draft intents; a text edit is not automatically an SDK save.
 
-Complete Component parsing, Rust/TSX emission and generated Rust execution now cover `() => void`, `(value: string) => void`, explicit callback invocation/currentTarget.value, module callback forwarding and boolean prop negation. See the fixed consumer snapshots [host-callback-review.tsx](../crates/meari/fixtures/host-callback-review.tsx) and [host-callback-convert.tsx](../crates/meari/fixtures/host-callback-convert.tsx). Extended output uses schema6. Generated Rust uses typed `ActionCallback`/`TextCallback` references and retains React prop spelling.
+Complete Component parsing, Rust/TSX emission and generated Rust execution now cover `() => void`, `(value: string) => void`, explicit callback invocation/currentTarget.value, module callback forwarding and boolean prop negation. See the fixed consumer snapshots [host-callback-review.tsx](../../crates/meari/fixtures/host-callback-review.tsx) and [host-callback-convert.tsx](../../crates/meari/fixtures/host-callback-convert.tsx). Extended output uses schema6. Generated Rust uses typed `ActionCallback`/`TextCallback` references and retains React prop spelling.
 
 Host props supply `Value::CallbackReference(CallbackReference { binding, signature })`; this serializable identity grants no dispatch authority. `binding::bind` checks signatures. `StateProjection::callbacks` and `ModuleProjection::callback_bindings()` retain typed intent inventories separately from DOM attributes, with module origins/instances retained. Emit the original authoring Component rather than a bound runtime projection.
 
@@ -130,7 +130,7 @@ Apply staged props and callback exports synchronously through `handle.try_reproj
 
 Close callbacks are revoked before consumer cleanup. Return a typed `CloseDecision` checkpoint to preserve pending/failed cleanup steps. The driver keeps the document/window until cleanup completes and then releases its resources. Drop is forced/incomplete and does not execute consumer SDK cleanup. `last_submission()` reports checked renderer submission, not OS compositor acknowledgement. Historical diagnostics are available through `presentation_errors()` and typed host errors through the retained runtime.
 
-See the [thin consumer tests](../crates/meari-native/tests/source_callbacks/host_runtime.rs) and [actual OS driver smoke](../crates/meari-native/tests/source_callbacks/host_window.rs). Focused execution covers capacity, synchronous reprojection, last-good rejection, reentrant access and close retry. The OS smoke creates a real surface but supplies synthetic normalized actions; actual OS keyboard/IME, screen-reader and suspend/recreation acceptance remain separate gates. Workspace strict/full regression results must be checked independently of focused test success.
+See the [thin consumer tests](../../crates/meari-native/tests/source_callbacks/host_runtime.rs) and [actual OS driver smoke](../../crates/meari-native/tests/source_callbacks/host_window.rs). Focused execution covers capacity, synchronous reprojection, last-good rejection, reentrant access and close retry. The OS smoke creates a real surface but supplies synthetic normalized actions; actual OS keyboard/IME, screen-reader and suspend/recreation acceptance remain separate gates. Workspace strict/full regression results must be checked independently of focused test success.
 
 ## Typed arrays and keyed string maps
 

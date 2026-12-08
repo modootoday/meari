@@ -5,20 +5,24 @@ pub mod bool_expression;
 pub mod build;
 pub use self::state::component_state;
 pub use self::state::context;
+pub use self::state::effects;
 pub mod design;
 pub use self::host_boundary::host;
 pub use self::host_boundary::host_callbacks;
 pub use self::host_boundary::input_event;
 pub use self::host_boundary::interaction_events;
+pub use self::host_boundary::timeline;
 pub use self::sources::node_slots;
 pub use self::state::hooks;
 pub use self::state::ref_handle;
 pub(crate) use self::values::hook_value;
 pub use self::values::member_value;
+pub mod overlays;
 pub mod plugins;
 pub use self::controls::radio_group;
 pub use self::controls::range_parts;
 pub use self::controls::repeat;
+pub use self::controls::virtual_list;
 pub use self::sources::source_modules;
 pub use self::sources::source_schema;
 pub use self::state::state_expression;
@@ -173,6 +177,18 @@ pub struct Component {
     pub contexts: Vec<context::ContextConsumer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reducers: Vec<state_program::ReducerSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<effects::EffectNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memos: Vec<effects::MemoSlot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callbacks: Vec<effects::CallbackSlot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_hooks: Vec<effects::CustomHookDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_refs: Vec<effects::ForwardRefHandle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub error_boundaries: Vec<effects::ErrorBoundarySpec>,
     /// React client entry boundary, preserved as metadata by both frontends.
     #[serde(default)]
     pub client: bool,
@@ -294,6 +310,28 @@ impl Component {
         for reducer in &mut b.reducers {
             reducer.erase_spans();
         }
+        fn erase_component_effects(component: &mut Component) {
+            for effect in &mut component.effects {
+                effect.span = Span::default();
+            }
+            for memo in &mut component.memos {
+                memo.span = Span::default();
+            }
+            for callback in &mut component.callbacks {
+                callback.span = Span::default();
+            }
+            for hook in &mut component.custom_hooks {
+                hook.span = Span::default();
+            }
+            for handle in &mut component.forward_refs {
+                handle.span = Span::default();
+            }
+            for boundary in &mut component.error_boundaries {
+                boundary.span = Span::default();
+            }
+        }
+        erase_component_effects(&mut a);
+        erase_component_effects(&mut b);
         a == b
     }
 }

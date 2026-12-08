@@ -58,6 +58,7 @@ mod construction;
 mod requests;
 pub(super) use self::requests::*;
 mod ui_events;
+pub mod virtual_list;
 pub use self::ui_events::{
     EventScope, InteractiveEvent, InteractiveEventContext, InteractiveTarget, convert_button,
     convert_buttons, convert_modifiers, pointer_id_to_i64,

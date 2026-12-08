@@ -219,6 +219,12 @@ mod tests {
                 span: Span::default(),
             }],
             reducers: vec![reducer],
+            effects: Vec::new(),
+            memos: Vec::new(),
+            callbacks: Vec::new(),
+            custom_hooks: Vec::new(),
+            forward_refs: Vec::new(),
+            error_boundaries: Vec::new(),
             client: false,
             name: "CanvasHost".into(),
             props: vec![Prop {
