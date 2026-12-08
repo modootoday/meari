@@ -484,6 +484,20 @@ pub(super) fn snap_to_layout_unit(value: f64) -> f64 {
     (value * 64.0).round() / 64.0
 }
 
+impl BaseDocument {
+    // Meari: expose serialized CSS custom property value so downstream paint helpers resolve `var(--*)` and custom accent hooks without direct `style_traits` dependency.
+    pub fn custom_property_css(
+        style: &style::properties::ComputedValues,
+        name: &str,
+    ) -> Option<String> {
+        use style_traits::ToCss as _;
+        style
+            .custom_properties()
+            .get_for_cssom(&style::Atom::from(name))
+            .map(|value| value.to_css_string())
+    }
+}
+
 impl AsRef<BaseDocument> for BaseDocument {
     fn as_ref(&self) -> &BaseDocument {
         self

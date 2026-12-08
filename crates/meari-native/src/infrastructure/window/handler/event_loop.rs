@@ -117,6 +117,15 @@ impl ApplicationHandler for Application {
             &event,
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::ThemeChanged(_)
         );
+        if let WindowEvent::Focused(focused) = &event
+            && let Some(handle) = self
+                .inner
+                .windows
+                .get(&id)
+                .and_then(|view| access::handle(view.doc.as_ref()))
+        {
+            self.multi_window.note_focus(handle.id(), *focused);
+        }
         if let Some(state) = self.adapters.get_mut(&id) {
             if let WindowEvent::Focused(focused) = &event {
                 state.adapter.set_focus(*focused);

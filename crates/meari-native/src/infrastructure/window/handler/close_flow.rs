@@ -297,8 +297,7 @@ impl Application {
             self.frames.remove(&id);
             self.inner.windows.remove(&id);
         } else {
-            // Each driver owns exactly one pending config/host; no view exists after creation failure.
-            self.inner.pending_windows.clear();
+            self.drop_pending_window(host);
         }
         if let Some(port) = self.hosts.get(&host)
             && let Err(error) = port.removed(forced)
@@ -320,10 +319,24 @@ impl Application {
         if let Some(wake) = self.wakes.remove(&host) {
             wake.close();
         }
+        if let Ok(cascaded) = self.multi_window.close_cascade(host) {
+            for child_host in cascaded {
+                if child_host != host && self.hosts.contains_key(&child_host) {
+                    self.observe_close(event_loop, child_host, cause, true);
+                }
+            }
+        }
         if self.exit_when_empty && self.inner.windows.is_empty() && self.pending_removals.is_empty()
         {
             event_loop.exit();
         }
+    }
+
+    /// Removes only the pre-surface pending window config owned by `host`, preserving siblings.
+    pub(in super::super) fn drop_pending_window(&mut self, host: u64) {
+        self.inner
+            .pending_windows
+            .retain_mut(|config| config.renderer_mut().host_id() != Some(host));
     }
 
     pub(in super::super) fn checked_render(&mut self, id: WindowId, resume: bool) {

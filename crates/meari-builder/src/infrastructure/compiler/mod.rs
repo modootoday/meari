@@ -18,6 +18,8 @@ mod assets;
 mod components;
 mod process;
 
+pub(crate) use assets::rewrite_node_asset_urls;
+
 pub struct CompilerRegistration {
     pub framework_root: PathBuf,
     pub work_root: PathBuf,
@@ -310,6 +312,51 @@ impl TargetCompiler for RustAppCompiler {
                 serde_json::to_vec(assets.manifest()).map_err(|error| error.to_string())?,
             );
         }
+        let bundle_manifest = crate::application::graph_resolver::BundleManifest {
+            schema_version: 1,
+            graph_hash: task.ticket.graph_hash.clone(),
+            entry: task.graph.entry.clone(),
+            modules: task
+                .graph
+                .files
+                .iter()
+                .filter(|(_, file)| file.role == InputRole::Component)
+                .map(|(path, _)| path.clone())
+                .collect(),
+            stylesheets: task
+                .graph
+                .files
+                .iter()
+                .filter(|(_, file)| file.role == InputRole::Stylesheet)
+                .map(|(path, _)| path.clone())
+                .collect(),
+            css_hash: ContentHash::of(compiled.css.as_bytes()),
+            asset_manifest_hash: resources
+                .verified
+                .as_ref()
+                .map(|assets| assets.manifest().fingerprint())
+                .transpose()?,
+            asset_url_map: resources
+                .verified
+                .as_ref()
+                .map(|assets| {
+                    assets
+                        .manifest()
+                        .files
+                        .iter()
+                        .map(|(source, desc)| {
+                            Ok((source.clone(), format!("/{}", desc.output_path()?.as_str())))
+                        })
+                        .collect::<Result<BTreeMap<_, _>, String>>()
+                })
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        bundle_manifest.validate()?;
+        files.insert(
+            generate::path("runtime/bundle-manifest.json"),
+            serde_json::to_vec(&bundle_manifest).map_err(|error| error.to_string())?,
+        );
         files.insert(
             generate::path("build/css-assets.json"),
             serde_json::to_vec(&resources.references).map_err(|error| error.to_string())?,

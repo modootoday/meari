@@ -126,11 +126,9 @@ impl Node {
     /// Takes an (x, y) position (relative to the *parent's* top-left corner) and returns:
     ///    - None if the position is outside of this node's bounds
     ///    - Some(HitResult) if the position is within the node but doesn't match any children
-    ///    - The result of recursively calling child.hit() on the the child element that is
-    ///      positioned at that position if there is one.
-    ///
-    /// TODO: z-index
-    /// (If multiple children are positioned at the position then a random one will be recursed into)
+    ///    - The result of recursively calling child.hit() on the topmost child element at that
+    ///      position in stacking-context / paint order.
+    // Meari: hit-testing follows paint order in reverse (positive z-index -> paint_children -> inline -> negative z-index -> self).
     pub fn hit(&self, x: f32, y: f32, scale: f64) -> Option<HitResult> {
         self.hit_inner(x, y, scale, &mut None)
     }
@@ -205,7 +203,25 @@ impl Node {
             && y >= (overflow.y0 / scale) as f32
             && y <= (overflow.y1 / scale) as f32;
 
-        if !matches_self && !matches_content && !matches_hoisted_content && !matches_overflow {
+        // Meari: `root_element` has `layout_parent == Some(Document)`, whose `parent` is `None`.
+        let is_root_sc = self
+            .containing_block()
+            .is_none_or(|cb| self.with(cb).parent.is_none());
+
+        // Meari: when the root viewport has scrolled without a layout pass, fixed-position
+        // hoisted children may sit outside the cached hoisted_content_bbox; bypass the bbox
+        // early-out on the root stacking context in that case.
+        let has_scrolled_root_stacking_context = self.stacking_context.is_some()
+            && is_root_sc
+            && (self.tree().viewport_scroll() != crate::Point::ZERO
+                || *self.scroll_offset() != crate::Point::ZERO);
+
+        if !matches_self
+            && !matches_content
+            && !matches_hoisted_content
+            && !matches_overflow
+            && !has_scrolled_root_stacking_context
+        {
             return None;
         }
 
@@ -220,6 +236,9 @@ impl Node {
             *scrollbar = Some(sb);
         }
 
+        // Meari: keep border-box coordinates for hoisted stacking-context children even when
+        // this node is an inline root, because hoisted_child_position is border-box relative.
+        let (border_x, border_y) = (x, y);
         let content_box_offset = taffy::Point {
             x: self.final_layout().padding.left + self.final_layout().border.left,
             y: self.final_layout().padding.top + self.final_layout().border.top,
@@ -230,18 +249,19 @@ impl Node {
         }
 
         // Positive z_index hoisted children
-        if matches_hoisted_content {
+        // Meari: test highest positive z-index first using border-box coordinates and fresh
+        // fixed-position offsets when scrolled.
+        if matches_hoisted_content || has_scrolled_root_stacking_context {
             if let Some(hoisted) = &self.stacking_context {
-                for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
-                    let pos = hoisted_child.position(self.tree(), self.id);
-                    let x = x - pos.x;
-                    let y = y - pos.y;
-                    if let Some(hit) = self
-                        .with(hoisted_child.node_id)
-                        .hit_inner(x, y, scale, scrollbar)
-                    {
-                        return Some(hit);
-                    }
+                if let Some(hit) = self.hit_hoisted_children(
+                    hoisted.pos_z_hoisted_children().rev(),
+                    border_x,
+                    border_y,
+                    is_root_sc,
+                    scale,
+                    scrollbar,
+                ) {
+                    return Some(hit);
                 }
             }
         }
@@ -259,11 +279,11 @@ impl Node {
                     child_x += content_box_offset.x;
                     child_y += content_box_offset.y;
                 }
-                // Fixed-position children of the root element are positioned
+                // Meari: fixed-position children of the root element are positioned
                 // against the viewport and do not scroll with it. (A fixed box
                 // whose containing block is a transformed ancestor scrolls with
                 // that ancestor like any other out-of-flow box.)
-                if child_position == taffy::Position::Fixed && self.containing_block().is_none() {
+                if child_position == taffy::Position::Fixed && is_root_sc {
                     child_x -= self.scroll_offset().x as f32;
                     child_y -= self.scroll_offset().y as f32;
                     let viewport_scroll = self.tree().viewport_scroll();
@@ -277,18 +297,19 @@ impl Node {
         }
 
         // Negative z_index hoisted children
-        if matches_hoisted_content {
+        // Meari: negative z-index hoisted children sit above self background but below
+        // paint_children/inline text and use border-box coordinates.
+        if matches_hoisted_content || has_scrolled_root_stacking_context {
             if let Some(hoisted) = &self.stacking_context {
-                for hoisted_child in hoisted.neg_z_hoisted_children().rev() {
-                    let pos = hoisted_child.position(self.tree(), self.id);
-                    let x = x - pos.x;
-                    let y = y - pos.y;
-                    if let Some(hit) = self
-                        .with(hoisted_child.node_id)
-                        .hit_inner(x, y, scale, scrollbar)
-                    {
-                        return Some(hit);
-                    }
+                if let Some(hit) = self.hit_hoisted_children(
+                    hoisted.neg_z_hoisted_children().rev(),
+                    border_x,
+                    border_y,
+                    is_root_sc,
+                    scale,
+                    scrollbar,
+                ) {
+                    return Some(hit);
                 }
             }
         }
@@ -331,6 +352,48 @@ impl Node {
             });
         }
 
+        None
+    }
+
+    // Meari: shared hoisted-child hit-test helper in reverse paint order using border-box coordinates.
+    fn hit_hoisted_children<'a>(
+        &self,
+        children: impl Iterator<Item = &'a crate::layout::paint_tree::HoistedPaintChild>,
+        border_x: f32,
+        border_y: f32,
+        is_root_sc: bool,
+        scale: f64,
+        scrollbar: &mut Option<crate::node::ScrollbarRef>,
+    ) -> Option<HitResult> {
+        for hoisted_child in children {
+            let child_node = self.with(hoisted_child.node_id);
+            let is_root_fixed = child_node.taffy_position() == taffy::Position::Fixed && is_root_sc;
+            let mut pos = if is_root_fixed {
+                crate::layout::paint_tree::hoisted_child_position(
+                    self.tree(),
+                    self.id,
+                    hoisted_child.node_id,
+                )
+            } else {
+                hoisted_child.position(self.tree(), self.id)
+            };
+            if is_root_fixed
+                && child_node
+                    .containing_block()
+                    .and_then(|id| self.tree().get(id))
+                    .is_some_and(|cb| cb.containing_block().is_some())
+            {
+                let scroll_offset = *self.scroll_offset();
+                let viewport_scroll = self.tree().viewport_scroll();
+                pos.x += scroll_offset.x as f32 + viewport_scroll.x as f32;
+                pos.y += scroll_offset.y as f32 + viewport_scroll.y as f32;
+            }
+            let child_x = border_x - pos.x;
+            let child_y = border_y - pos.y;
+            if let Some(hit) = child_node.hit_inner(child_x, child_y, scale, scrollbar) {
+                return Some(hit);
+            }
+        }
         None
     }
 

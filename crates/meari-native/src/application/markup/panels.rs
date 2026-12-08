@@ -70,6 +70,7 @@ pub fn build(component: &Component, session: &Session) -> Result<Markup, String>
         classes: String::new(),
         elements: Vec::new(),
         refs: BTreeMap::new(),
+        forward_refs: BTreeMap::new(),
         interactive_events: BTreeMap::new(),
         panels: BTreeMap::new(),
         force_mounted: mount::collect(&component.root)?,

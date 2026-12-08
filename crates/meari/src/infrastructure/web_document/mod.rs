@@ -1,25 +1,39 @@
 //! WASM adapter for persistent browser DOM and shared source-state programs.
-mod frame;
-mod listener;
-use self::controls::radio_group;
-use self::controls::range_parts;
-use self::sources::source_reload;
-pub use source_reload::PreparedSourceReplacement;
 mod application_reload;
+mod controls;
+mod effects;
+mod frame;
 mod hooks;
 mod host_observation;
-use self::controls::range_commit;
-use self::sources::source_callbacks;
-use self::sources::source_events;
-use self::sources::source_modules;
-mod controls;
+mod listener;
+mod overlays;
 mod sources;
+mod virtual_list;
+
+use self::controls::{radio_group, range_commit, range_parts};
+use self::sources::source_reload;
 pub use application_reload::{CommittedApplicationReplacement, PreparedApplicationReplacement};
+pub use controls::interactive_events::WebInteractiveEvent;
 pub use hooks::WebHookFailure;
+pub use overlays::OverlayDismissTrigger;
+pub use source_reload::PreparedSourceReplacement;
 
 use crate::{
-    application::{binding, component_state::StateCommit, dom, state_program::StateProgram},
-    domain::{Component, Value, state_program::StateEvent},
+    application::{
+        binding,
+        component_state::StateCommit,
+        dom,
+        hmr::WebFrameAck,
+        state_program::{StateProgram, StateProjection},
+    },
+    domain::{
+        Component, Value,
+        build::ContentHash,
+        input_event::InputStateBinding,
+        interaction_events::{InteractiveEventBinding, InteractiveEventKind},
+        state::effects::{EffectCleanupKind, EffectNode},
+        state_program::StateEvent,
+    },
 };
 use frame::{Frame, error};
 use listener::Listener;
@@ -37,7 +51,25 @@ struct Inner {
     callbacks: Option<crate::application::host_callbacks::DocumentCallbacks>,
     frame: Frame,
     events: BTreeMap<String, StateEvent>,
+    inputs: BTreeMap<String, InputStateBinding>,
+    blur_inputs: BTreeMap<String, InputStateBinding>,
+    blur_events: BTreeMap<String, StateEvent>,
+    refs: BTreeMap<String, String>,
+    contexts: BTreeMap<String, Value>,
+    props: BTreeMap<String, Value>,
+    effects_def: Vec<EffectNode>,
+    effect_scheduler: effects::EffectScheduler,
+    overlays: overlays::OverlayManager,
+    virtual_lists: BTreeMap<String, virtual_list::VirtualListWindow>,
+    virtual_scrolls: BTreeMap<String, u64>,
+    interactive_events: BTreeMap<String, Vec<InteractiveEventBinding>>,
+    interactive_state_events: BTreeMap<String, Vec<(InteractiveEventKind, StateEvent)>>,
+    interactive_listeners: Vec<(u64, controls::interactive_events::WebInteractiveCallback)>,
+    next_interactive_listener_id: u64,
+    custom_surfaces: BTreeMap<String, u64>,
     shell: Element,
+    style_element: Element,
+    css_hash: ContentHash,
     closed: bool,
     poisoned: bool,
     last_error: Option<String>,
@@ -45,9 +77,65 @@ struct Inner {
     source_schema: crate::domain::source_schema::SourceSchema,
     application: Option<crate::application::app_bundle::ApplicationDefinition>,
     application_generation: u64,
+    application_definition_revision: u64,
 }
 
 impl Inner {
+    pub(super) fn prepare_parity_component(
+        &mut self,
+        component: &mut Component,
+    ) -> Result<(), String> {
+        overlays::normalize_declarative_overlays(component)?;
+        let lists = virtual_list::lower_virtual_lists(component, &self.virtual_scrolls)?;
+        for (id, window) in lists {
+            self.virtual_lists.insert(id, window);
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_effects_commit(&mut self) -> Result<(), String> {
+        if self.effects_def.is_empty() {
+            return Ok(());
+        }
+        let values = self.program.snapshot()?.values;
+        self.effect_scheduler.commit(
+            &self.effects_def,
+            &self.props,
+            &values,
+            &self.contexts,
+            &self.refs,
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn apply_state_projection(
+        &mut self,
+        staged: StateProgram,
+        mut projection: StateProjection,
+    ) -> Result<(), String> {
+        self.prepare_parity_component(&mut projection.component)?;
+        let plan = dom::prepare(&projection.component)?;
+        if let Err((error, poisoned)) = self.frame.patch(plan, &self.shell) {
+            self.poisoned = poisoned;
+            return Err(error);
+        }
+        self.program = staged;
+        self.events = projection.events;
+        self.inputs = projection.inputs;
+        self.blur_inputs = projection.blur_inputs;
+        self.blur_events = projection.blur_events;
+        self.refs = projection.refs;
+        self.interactive_events = projection.interactive_events;
+        self.interactive_state_events = projection.interactive_state_events;
+        controls::form_inputs::sync_controlled_controls(
+            &self.frame,
+            &self.controlled_input_paths(),
+        )?;
+        self.run_effects_commit()?;
+        self.last_error = None;
+        Ok(())
+    }
+
     fn dispatch(&mut self, path: &str) -> Result<bool, String> {
         if self.closed || self.poisoned {
             return Err("Web document is closed or requires recovery".into());
@@ -90,17 +178,11 @@ impl Inner {
         let event = self
             .events
             .get(path)
-            .ok_or("Web event handler is missing")?;
+            .ok_or("Web event handler is missing")?
+            .clone();
         let mut staged = self.program.clone();
-        let projection = staged.dispatch(event)?;
-        let plan = dom::prepare(&projection.component)?;
-        if let Err((error, poisoned)) = self.frame.patch(plan, &self.shell) {
-            self.poisoned = poisoned;
-            return Err(error);
-        }
-        self.program = staged;
-        self.events = projection.events;
-        self.last_error = None;
+        let projection = staged.dispatch(&event)?;
+        self.apply_state_projection(staged, projection)?;
         Ok(true)
     }
 }
@@ -158,6 +240,7 @@ impl WebDocument {
             .node_slots()
             .component(key, reference, props)
     }
+
     pub fn mount_application(
         definition: &crate::application::app_bundle::ApplicationDefinition,
         css: &str,
@@ -203,6 +286,7 @@ impl WebDocument {
             .map_err(error)?;
         mounted.inner.borrow_mut().application = Some(definition.clone());
         mounted.inner.borrow_mut().application_generation = definition.stamp.generation;
+        mounted.inner.borrow_mut().application_definition_revision = 1;
         Ok(mounted)
     }
 
@@ -226,15 +310,25 @@ impl WebDocument {
         callbacks: bool,
     ) -> Result<Self, String> {
         let (document_id, epoch) = identity;
-        dom::validate_source_callbacks(source, callbacks)?;
+        sources::source_validation::validate(source, callbacks)?;
         let source_schema = crate::domain::source_schema::SourceSchema::from_component(source)?;
+        let effects_def = source.effects.clone();
+        let contexts = source
+            .contexts
+            .iter()
+            .map(|ctx| (ctx.binding.clone(), ctx.default_value.clone()))
+            .collect::<BTreeMap<_, _>>();
         let mut scope = String::new();
         for byte in format!("{}:{document_id}:{epoch}", document_id.len()).bytes() {
             write!(scope, "{byte:02x}").expect("writing to String");
         }
         let source = binding::bind_with_scope(source, props, Some(&scope))?;
         let program = StateProgram::mount(source, document_id, epoch)?;
-        let projection = program.project()?;
+        let mut projection = program.project()?;
+        let virtual_scrolls = BTreeMap::new();
+        overlays::normalize_declarative_overlays(&mut projection.component)?;
+        let virtual_lists =
+            virtual_list::lower_virtual_lists(&mut projection.component, &virtual_scrolls)?;
         let document = container
             .owner_document()
             .ok_or("Web mount container has no document")?;
@@ -254,10 +348,32 @@ impl WebDocument {
             .set_attribute("data-meari-scope", &scope)
             .map_err(error)?;
         let style = document.create_element("style").map_err(error)?;
+        style
+            .set_attribute("data-meari-stylesheet", "")
+            .map_err(error)?;
         style.set_text_content(Some(css));
         shell.append_child(&style).map_err(error)?;
         shell.append_child(&frame.root).map_err(error)?;
         range_parts::sync_frame(&frame, &shell)?;
+
+        let initial_values = program.snapshot()?.values;
+        let mut effect_scheduler = effects::EffectScheduler::default();
+        effect_scheduler.mount(
+            &effects_def,
+            props,
+            &initial_values,
+            &contexts,
+            &projection.refs,
+        )?;
+
+        let controlled_paths = projection
+            .inputs
+            .keys()
+            .chain(projection.blur_inputs.keys())
+            .cloned()
+            .collect();
+        controls::form_inputs::sync_controlled_controls(&frame, &controlled_paths)?;
+
         let inner = Rc::new(RefCell::new(Inner {
             range_commit: Default::default(),
             program,
@@ -267,7 +383,25 @@ impl WebDocument {
             callbacks: None,
             frame,
             events: projection.events,
+            inputs: projection.inputs,
+            blur_inputs: projection.blur_inputs,
+            blur_events: projection.blur_events,
+            refs: projection.refs,
+            contexts,
+            props: props.clone(),
+            effects_def,
+            effect_scheduler,
+            overlays: overlays::OverlayManager::default(),
+            virtual_lists,
+            virtual_scrolls,
+            interactive_events: projection.interactive_events,
+            interactive_state_events: projection.interactive_state_events,
+            interactive_listeners: Vec::new(),
+            next_interactive_listener_id: 0,
+            custom_surfaces: BTreeMap::new(),
             shell: shell.clone(),
+            style_element: style,
+            css_hash: ContentHash::of(css.as_bytes()),
             closed: false,
             poisoned: false,
             last_error: None,
@@ -275,6 +409,7 @@ impl WebDocument {
             source_schema,
             application: None,
             application_generation: 0,
+            application_definition_revision: 0,
         }));
         container.append_child(&shell).map_err(error)?;
         let mut result = Self {
@@ -286,6 +421,9 @@ impl WebDocument {
             media_bindings: None,
         };
         result.install_click_dispatcher()?;
+        result.install_controlled_input_dispatchers()?;
+        result.install_interactive_dispatchers()?;
+        result.install_overlay_dismiss_dispatcher()?;
         result.install_range_parts_dispatcher()?;
         result.install_radio_keyboard()?;
         result.install_radio_focus()?;
@@ -302,9 +440,11 @@ impl WebDocument {
         }
         inner.program.snapshot()
     }
+
     pub fn last_error(&self) -> Option<String> {
         self.inner.borrow().last_error.clone()
     }
+
     pub fn element(&self, path: &str) -> Result<Element, String> {
         self.inner
             .borrow()
@@ -316,9 +456,107 @@ impl WebDocument {
             .dyn_into()
             .map_err(|_| "Web path is not an element".to_owned())
     }
+
+    pub fn refs(&self) -> BTreeMap<String, String> {
+        self.inner.borrow().refs.clone()
+    }
+
+    pub fn ref_path(&self, name: &str) -> Option<String> {
+        self.inner.borrow().refs.get(name).cloned()
+    }
+
+    pub fn ref_element(&self, name: &str) -> Result<Element, String> {
+        let path = self
+            .ref_path(name)
+            .ok_or_else(|| format!("missing Web ref `{name}`"))?;
+        self.element(&path)
+    }
+
+    pub fn register_custom_surface_for_ref(&mut self, name: &str) -> Result<u64, String> {
+        let path = self
+            .ref_path(name)
+            .ok_or_else(|| format!("missing Web custom surface ref `{name}`"))?;
+        let element = self.element(&path)?;
+        if element.local_name() != "canvas" {
+            return Err("custom paint surface ref must target a <canvas> element".into());
+        }
+        let mut inner = self.inner.borrow_mut();
+        let tick = inner.custom_surfaces.entry(path).or_insert(0);
+        *tick = tick.saturating_add(1);
+        Ok(*tick)
+    }
+
+    pub fn invalidate_custom_surface(&mut self, name: &str) -> Result<u64, String> {
+        let path = self
+            .ref_path(name)
+            .ok_or_else(|| format!("missing Web custom surface ref `{name}`"))?;
+        let mut inner = self.inner.borrow_mut();
+        let tick = inner
+            .custom_surfaces
+            .get_mut(&path)
+            .ok_or("custom paint surface is not registered")?;
+        *tick = tick.saturating_add(1);
+        Ok(*tick)
+    }
+
+    pub fn effect_run_count(&self, id: &str) -> Option<u64> {
+        self.inner.borrow().effect_scheduler.run_count(id)
+    }
+
+    pub fn effect_cleanup_count(&self, id: &str) -> Option<u64> {
+        self.inner.borrow().effect_scheduler.cleanup_count(id)
+    }
+
+    pub fn effect_cleanup_log(&self) -> Vec<(String, EffectCleanupKind)> {
+        self.inner.borrow().effect_scheduler.cleanup_log().to_vec()
+    }
+
+    /// Hot-swap CSS in place without remounting DOM nodes or losing state, input drafts, or focus.
+    pub fn replace_stylesheet(&mut self, css: &str) -> Result<ContentHash, String> {
+        let mut inner = self.inner.borrow_mut();
+        if inner.closed || inner.poisoned {
+            return Err("Web document is closed or requires recovery".into());
+        }
+        let next_hash = ContentHash::of(css.as_bytes());
+        inner.style_element.set_text_content(Some(css));
+        inner.css_hash = next_hash.clone();
+        Ok(next_hash)
+    }
+
+    /// Issue a canonical Web DOM/stylesheet frame acknowledgement for synchronized two-host HMR.
+    pub fn dom_receipt(&self, revision: u64) -> Result<WebFrameAck, String> {
+        let inner = self.inner.borrow();
+        if inner.closed || inner.poisoned {
+            return Err("Web document is closed or requires recovery".into());
+        }
+        let stamp = inner
+            .application
+            .as_ref()
+            .map(|app| app.stamp.clone())
+            .ok_or("Web document has no application build identity")?;
+        let source_schema = inner.source_schema.fingerprint()?;
+        let dom_bytes = serde_json::to_vec(&(
+            &stamp,
+            inner.application_definition_revision,
+            &inner.css_hash,
+            inner.frame.nodes.len(),
+        ))
+        .map_err(|err| err.to_string())?;
+        Ok(WebFrameAck {
+            revision,
+            stamp,
+            definition_revision: inner.application_definition_revision,
+            source_schema,
+            dom_hash: ContentHash::of(&dom_bytes),
+            css_hash: inner.css_hash.clone(),
+            mounted_nodes: inner.frame.nodes.len(),
+        })
+    }
+
     pub fn dispatch(&mut self, path: &str) -> Result<bool, String> {
         self.inner.borrow_mut().dispatch(path)
     }
+
     pub fn close(&mut self) {
         self.stop_observing_host();
         self.host_responsive = None;
@@ -327,6 +565,9 @@ impl WebDocument {
         let mut inner = self.inner.borrow_mut();
         if !inner.closed {
             inner.closed = true;
+            inner.effect_scheduler.unmount();
+            inner.overlays.clear();
+            inner.interactive_listeners.clear();
             inner.range_commit = Default::default();
             inner.callbacks = None;
             inner.hook_failure = None;

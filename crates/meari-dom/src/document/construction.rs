@@ -2,25 +2,20 @@ use super::*;
 
 impl UserAgentStylesheet {
     pub fn parse(css: &str) -> Self {
-        let lock = SharedRwLock::read_only();
-        let data = Stylesheet::from_str(
-            css,
-            DocumentUrl::default().url_extra_data(),
-            Origin::UserAgent,
-            ServoArc::new(lock.wrap(MediaList::empty())),
-            lock,
-            None,
-            None,
-            QuirksMode::NoQuirks,
-            AllowImportRules::No,
-        );
-        Self(DocumentStyleSheet(ServoArc::new(data)))
+        // Meari: parse and inject `@container` rules into UA stylesheets even in Servo Stylo mode.
+        Self(crate::container_query::rules::parse_ua_stylesheet_with_containers(css))
     }
 
     /// The default user-agent stylesheet ([`DEFAULT_CSS`]), parsed once.
     pub fn default_sheet() -> Self {
-        static SHEET: LazyLock<UserAgentStylesheet> =
-            LazyLock::new(|| UserAgentStylesheet::parse(DEFAULT_CSS));
+        // Meari: provide UA defaults for `<select>` atomic inline-block chrome and unstyled `<input type="range">`.
+        const MEARI_FORM_UA_CSS: &str = "\nselect { display: inline-block; border: 1px solid #999; border-radius: 2px; padding: 2px 4px; background-color: white; }\ninput[type=\"range\"] { border: none; padding: 0; background-color: transparent; }\n";
+        static SHEET: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+            let mut css = String::with_capacity(DEFAULT_CSS.len() + MEARI_FORM_UA_CSS.len());
+            css.push_str(DEFAULT_CSS);
+            css.push_str(MEARI_FORM_UA_CSS);
+            UserAgentStylesheet::parse(&css)
+        });
         SHEET.clone()
     }
 
@@ -136,6 +131,8 @@ impl BaseDocument {
         style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
         style_config::set_pref!("layout.css.tree-counting-functions.enabled", true);
         style_config::set_pref!("layout.css.progress-function.enabled", true);
+        // Meari: enable `@container`, `container-type`, and `container-name` parsing in Stylo.
+        style_config::set_pref!("layout.container-queries.enabled", true);
         style_config::set_pref!("layout.variable_fonts.enabled", true);
         #[cfg(feature = "writing-mode")]
         style_config::set_pref!("layout.writing-mode.enabled", true);
@@ -180,6 +177,9 @@ impl BaseDocument {
             root_node_id: NodeId::default(),
             stylist,
             animations: DocumentAnimationSet::default(),
+            // Meari: initialize deterministic animation timeline and container query settle cache.
+            animation_timeline: crate::animation_timeline::AnimationTimeline::new(),
+            container_query_envs: BTreeMap::new(),
             snapshots,
             nodes_to_id,
             viewport,

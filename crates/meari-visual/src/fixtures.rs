@@ -4,7 +4,8 @@
 //! (reported, never hidden, but not counted as regressions). Styling comes from `<name>.css` when
 //! present, otherwise the component's Tailwind classes are compiled with the pinned standalone
 //! Tailwind v4.3.3 binary. An optional `<name>.tolerance` holds `max_ratio=<f64>` plus a reason;
-//! an optional `<name>.scroll` pins scroll offsets (`<selector> <x> <y>` per line).
+//! an optional `<name>.scroll` pins scroll offsets (`<selector> <x> <y>` per line);
+//! an optional `<name>.timeline` pins animation time (`time_ms=<u64>`).
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub struct Fixture {
     pub tolerance: Option<(f64, String)>,
     /// Fixed scroll offsets from `<name>.scroll`, applied identically to both renderers.
     pub scroll: Vec<crate::scroll::Offset>,
+    /// Fixed animation timestamp from `<name>.timeline`, applied identically to both renderers.
+    pub timeline: Option<crate::timeline::Timeline>,
 }
 
 pub fn dir() -> PathBuf {
@@ -63,6 +66,10 @@ fn load_kind(dir: &Path, kind: Kind) -> Result<Vec<Fixture>, String> {
                     .map(|t| crate::scroll::parse(&t))
                     .transpose()?
                     .unwrap_or_default(),
+                timeline: read("timeline")
+                    .ok()
+                    .map(|t| crate::timeline::parse(&t))
+                    .transpose()?,
                 name,
             })
         })
@@ -130,5 +137,51 @@ mod tests {
         let component = meari::parse(&fixture.source, meari::application::Language::Tsx)
             .expect("inline-canvas-container should parse cleanly");
         assert_eq!(component.name, "Fixture");
+    }
+
+    #[test]
+    fn loads_wave_b_supported_fixtures_with_default_tolerance() {
+        let loaded = load().expect("load fixtures");
+        let expected = [
+            "portal-popover-modal",
+            "virtual-list-slice",
+            "react-effect-custom-hook",
+            "tw-container-query",
+            "tw-backdrop-animation",
+        ];
+        for name in expected {
+            let fixture = loaded
+                .iter()
+                .find(|fixture| fixture.name == name)
+                .unwrap_or_else(|| panic!("missing Wave B supported fixture {name}"));
+            assert!(fixture.kind == Kind::Supported, "{name} must be supported");
+            assert!(
+                fixture.tolerance.is_none(),
+                "{name} must start with default tolerance"
+            );
+            assert!(!fixture.source.trim().is_empty(), "{name} source is empty");
+            if name == "tw-backdrop-animation" {
+                assert_eq!(
+                    fixture.timeline,
+                    Some(crate::timeline::Timeline { time_ms: 600 })
+                );
+            } else {
+                assert!(fixture.timeline.is_none(), "{name} should not pin timeline");
+            }
+        }
+        for name in [
+            "portal-popover-modal",
+            "virtual-list-slice",
+            "tw-container-query",
+            "tw-backdrop-animation",
+        ] {
+            let fixture = loaded.iter().find(|f| f.name == name).unwrap();
+            let component = meari::parse(&fixture.source, meari::application::Language::Tsx)
+                .unwrap_or_else(|d| panic!("{name} failed parse: {}", d.message));
+            assert_eq!(component.name, "Fixture");
+            let html = crate::render::web::html(&fixture.source, "", fixture.dark)
+                .unwrap_or_else(|e| panic!("{name} failed web::html: {e}"));
+            assert!(html.contains("<!doctype html>"), "{name} missing doctype");
+        }
     }
 }

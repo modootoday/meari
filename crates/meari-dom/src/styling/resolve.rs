@@ -79,38 +79,57 @@ impl BaseDocument {
         // accumulated since the last resolve as a single device rebuild.
         self.flush_pending_device_changes();
 
-        // we need to resolve stylist first since it will need to drive our layout bits
-        self.resolve_stylist(current_time_for_animations);
-        timer.record_time("style");
+        // Meari: settle `@container` queries in bounded layout-restyle passes so ancestor
+        // container dimensions resolved by Taffy drive descendant `@container` rules.
+        const MAX_CONTAINER_SETTLE_PASSES: usize = 4;
+        for pass in 0..MAX_CONTAINER_SETTLE_PASSES {
+            // we need to resolve stylist first since it will need to drive our layout bits
+            self.resolve_stylist(current_time_for_animations);
+            if pass == 0 {
+                timer.record_time("style");
+            }
 
-        // Non-incremental mode is "every node is damaged every frame": mark the
-        // whole tree and let the same damage pipeline reconstruct and relayout
-        // everything.
-        if !self.incremental_layout {
-            self.mark_all_damaged();
-            timer.record_time("mark_all");
+            // Non-incremental mode is "every node is damaged every frame": mark the
+            // whole tree and let the same damage pipeline reconstruct and relayout
+            // everything.
+            if !self.incremental_layout && pass == 0 {
+                self.mark_all_damaged();
+                timer.record_time("mark_all");
+            }
+
+            // Propagate damage flags (from mutation and restyles) up and down the tree
+            self.propagate_damage_flags(root_node_id);
+            if pass == 0 {
+                timer.record_time("damage");
+            }
+
+            // Fix up tree for layout (insert anonymous blocks as necessary, etc)
+            self.resolve_layout_children();
+            #[cfg(debug_assertions)]
+            self.assert_layout_parents_consistent();
+            if pass == 0 {
+                timer.record_time("construct");
+            }
+
+            self.resolve_deferred_tasks();
+            // Flush background/mask images from style to dedicated storage on the
+            // nodes whose style changed (queued by the style traversal and by
+            // pseudo-element box construction), fetching any not-yet-loaded images.
+            self.flush_pending_style_images();
+            if pass == 0 {
+                timer.record_time("pconstruct");
+            }
+
+            // Next we resolve layout with the data resolved by stlist
+            self.resolve_layout();
+            if pass == 0 {
+                timer.record_time("layout");
+            }
+
+            if !crate::container_query::sync_changed_containers(self) {
+                break;
+            }
         }
-
-        // Propagate damage flags (from mutation and restyles) up and down the tree
-        self.propagate_damage_flags(root_node_id);
-        timer.record_time("damage");
-
-        // Fix up tree for layout (insert anonymous blocks as necessary, etc)
-        self.resolve_layout_children();
-        #[cfg(debug_assertions)]
-        self.assert_layout_parents_consistent();
-        timer.record_time("construct");
-
-        self.resolve_deferred_tasks();
-        // Flush background/mask images from style to dedicated storage on the
-        // nodes whose style changed (queued by the style traversal and by
-        // pseudo-element box construction), fetching any not-yet-loaded images.
-        self.flush_pending_style_images();
-        timer.record_time("pconstruct");
-
-        // Next we resolve layout with the data resolved by stlist
-        self.resolve_layout();
-        timer.record_time("layout");
         self.nodes.bump_geometry_generation();
 
         // Resolve transforms

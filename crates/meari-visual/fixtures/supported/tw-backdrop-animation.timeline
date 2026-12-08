@@ -1,0 +1,2 @@
+// Stepped midpoint frame: steps(4, end) over 1000ms lands squarely inside step 2 (50% keyframe) at 600ms.
+time_ms=600

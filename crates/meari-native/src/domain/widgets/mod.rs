@@ -6,6 +6,7 @@ mod controlled;
 mod direction_tests;
 pub mod form_controls;
 mod reload;
+pub mod split_pane;
 pub use controlled::OpenRequest;
 pub use form_controls::FormControlSpec;
 

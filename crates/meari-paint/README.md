@@ -15,8 +15,27 @@ publishing an incomplete frame as successful. The offscreen CPU and GL paint
 adapters use this checked entry point. `prepare_scene_checked` records a validated
 vector scene and reports unsupported custom/resource paint instead of silently
 recording transparency. Native first-frame and redraw adapters now call the
-checked prepare/replay path; this new window integration is awaiting execution
-verification and no GUI acceptance is claimed. Scoped resource recording remains
+checked prepare/replay path.
+
+Additional Wave B/C Meari extensions (annotated with `// Meari:` in source):
+
+- **`DropShadow` `currentColor` resolution.** `convert_filters` and
+  `convert_single_filter` (`src/filters.rs`) accept the element's computed
+  `AbsoluteColor` so `filter: drop-shadow(... currentColor)` resolves to the
+  element's color rather than black.
+- **`backdrop-filter: blur` & `filter` raster/GPU fallback.**
+  `src/backdrop_filter/{mod.rs,raster.rs}` and `src/render/element_tree.rs`
+  provide `BackdropFilterSpec`, CPU-backed `vello_cpu` scene/backdrop blur
+  rasterization (`composite_scene_with_filters`), and GPU-safe lowered image
+  layer fallbacks (`lower_scene_filters_for_gpu`) while preserving rounded
+  border-box clips on backdrop-only layers.
+- **Native form control chrome & `accent-color`.**
+  `src/render/form_controls.rs` resolves CSS `accent-color` (including custom
+  properties) and paints `<select>` label + chevron chrome, `<input type="color">`
+  swatches, and unstyled `<input type="range">` Chromium track, filled progress,
+  and thumb.
+
+Scoped resource recording and full parity with browser paint pipelines remain
 additional work.
 Generated Native applications use the same path dependency and registry patch.
 

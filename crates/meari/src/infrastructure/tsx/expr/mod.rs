@@ -79,6 +79,20 @@ pub(super) fn value(expr: &Expression<'_>) -> Result<Value, Diagnostic> {
                 path,
             }))
         }
+        Expression::AwaitExpression(_) => Err(err(
+            expr,
+            "async/await expressions are unsupported; use declarative AsyncBoundaryState",
+        )),
+        Expression::NewExpression(new_expr) if matches!(&new_expr.callee, Expression::Identifier(id) if id.name == "Promise") => {
+            Err(err(
+                expr,
+                "arbitrary JS Promises are unsupported; use declarative AsyncBoundaryState",
+            ))
+        }
+        Expression::CallExpression(_) => Err(err(
+            expr,
+            "arbitrary JS function calls are unsupported; use supported hooks or declarative bindings",
+        )),
         _ => Err(err(
             expr,
             "only string/bool literals and props.name supported; hooks/effects/expressions unsupported",

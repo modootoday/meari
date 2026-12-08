@@ -56,4 +56,16 @@ impl BuildBundle {
         }
         Ok(Some(definition))
     }
+
+    /// Extract a module-graph HMR artifact retaining multi-module schema identity.
+    pub fn module_hmr_artifact(&self) -> Result<crate::application::hmr::Artifact, String> {
+        let definition = self
+            .module_application_definition()?
+            .ok_or("runtime module application is missing")?;
+        Ok(crate::application::hmr::Artifact {
+            source_hash: self.manifest.graph_hash.as_str().into(),
+            artifact_id: self.manifest.identity()?.as_str().into(),
+            state_schema: definition.state_schema_fingerprint()?.as_str().into(),
+        })
+    }
 }

@@ -3,13 +3,17 @@ mod focus;
 mod ime;
 mod keyboard;
 mod pointer;
+// Meari: unit tests for z-index hit-testing and ContextMenu event dispatch.
+#[cfg(test)]
+mod tests;
 
 use crate::util::Point;
-use blitz_traits::events::{DomEvent, DomEventData, PointerCoords, UiEvent};
+use blitz_traits::events::{DomEvent, DomEventData, MouseEventButton, PointerCoords, UiEvent};
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 use focus::generate_focus_events;
 pub(crate) use ime::handle_ime_event;
 use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
+use keyboard_types::{Key, NamedKey};
 pub(crate) use pointer::DragMode;
 use pointer::{handle_click, handle_pointerdown, handle_pointermove, handle_pointerup};
 
@@ -205,8 +209,14 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
         DomEventData::PointerUp(event) => {
             handle_pointerup(doc, target_node_id, event, dispatch_event);
         }
-        DomEventData::MouseUp(_) => {
-            // Do nothing (handled in PointerUp)
+        DomEventData::MouseUp(event) => {
+            // Meari: emit ContextMenu when secondary MouseUp is dispatched directly outside a drag.
+            if event.button == MouseEventButton::Secondary && doc.drag_mode == DragMode::None {
+                dispatch_event(DomEvent::new(
+                    target_node_id,
+                    DomEventData::ContextMenu(event.clone()),
+                ));
+            }
         }
         DomEventData::PointerCancel(_) => {
             // Do nothing (active state is reset in the event driver)
@@ -215,12 +225,26 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
             handle_click(doc, target_node_id, event, &mut dispatch_event);
         }
         DomEventData::KeyDown(event) => {
-            handle_key_or_input_event(
-                doc,
-                target_node_id,
-                KeyboardOrTextInputEvent::KeyPress(event.clone()),
-                dispatch_event,
-            );
+            // Meari: emit ContextMenu on ContextMenu key or Shift+F10 when not cancelled by handlers.
+            let emit_context_menu = event.state.is_pressed()
+                && (event.key == Key::Named(NamedKey::ContextMenu)
+                    || (event.key == Key::Named(NamedKey::F10) && event.modifiers.shift()));
+            if emit_context_menu {
+                let mut syn_event =
+                    doc.nodes[target_node_id].synthetic_click_event_data(event.modifiers);
+                syn_event.button = MouseEventButton::Secondary;
+                dispatch_event(DomEvent::new(
+                    target_node_id,
+                    DomEventData::ContextMenu(syn_event),
+                ));
+            } else {
+                handle_key_or_input_event(
+                    doc,
+                    target_node_id,
+                    KeyboardOrTextInputEvent::KeyPress(event.clone()),
+                    dispatch_event,
+                );
+            }
         }
         DomEventData::KeyPress(_) => {
             // Do nothing (no default action)
@@ -243,7 +267,7 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
             // Do nothing (no default action)
         }
         DomEventData::ContextMenu(_) => {
-            // TODO: Open context menu
+            // Meari: ContextMenu DOM event is delivered to EventHandler on secondary mouse-up or keyboard trigger.
         }
         DomEventData::DoubleClick(_) => {
             // Do nothing (no default action)

@@ -12,6 +12,10 @@ pub(super) struct Imports {
     pub(super) use_effect: bool,
     pub(super) use_reducer: bool,
     pub(super) use_ref: bool,
+    pub(super) use_memo: bool,
+    pub(super) use_callback: bool,
+    pub(super) forward_ref: bool,
+    pub(super) use_imperative_handle: bool,
     pub(super) create_context: bool,
     pub(super) use_context: bool,
 }
@@ -27,15 +31,22 @@ impl Imports {
             && import.phase.is_none()
             && import.with_clause.is_none()
             && import.specifiers.as_ref().is_some_and(|specifiers| {
-                specifiers.len() == 1
-                    && matches!(
-                        &specifiers[0],
-                        ImportDeclarationSpecifier::ImportSpecifier(specifier)
-                            if matches!(
-                                &specifier.imported,
-                                ModuleExportName::IdentifierName(name) if name.name == "ReactNode"
-                            ) && specifier.local.name == "ReactNode"
-                    )
+                !specifiers.is_empty()
+                    && specifiers.iter().all(|s| {
+                        matches!(
+                            s,
+                            ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                                if matches!(
+                                    &specifier.imported,
+                                    ModuleExportName::IdentifierName(name)
+                                        if matches!(name.name.as_str(), "ReactNode" | "ForwardedRef" | "Ref")
+                                ) && specifier.local.name
+                                    == match &specifier.imported {
+                                        ModuleExportName::IdentifierName(name) => name.name.as_str(),
+                                        _ => "",
+                                    }
+                        )
+                    })
             })
         {
             return Ok(());
@@ -69,6 +80,10 @@ impl Imports {
                     "useReducer" => Some(&mut self.use_reducer),
                     "useId" => Some(&mut self.use_id),
                     "useRef" => Some(&mut self.use_ref),
+                    "useMemo" => Some(&mut self.use_memo),
+                    "useCallback" => Some(&mut self.use_callback),
+                    "forwardRef" => Some(&mut self.forward_ref),
+                    "useImperativeHandle" => Some(&mut self.use_imperative_handle),
                     "createContext" => Some(&mut self.create_context),
                     "useContext" => Some(&mut self.use_context),
                     _ => None,

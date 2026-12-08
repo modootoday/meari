@@ -6,8 +6,10 @@ pub mod port;
 
 pub use port::{
     AvgCharWidthSource, ClientArea, ClientAreaError, ClipboardPort, FileDialogOptions,
-    FileDialogPort, FileDropSupport, FileFilter, GlContextHost, HostFallbacks, OsFamily, OsPolicy,
-    PlatformHost, PlatformPortError, WindowState,
+    FileDialogPort, FileDropSupport, FileFilter, GlContextHost, HostFallbacks, MenuAccelerator,
+    MenuEvent, MenuItemKind, MenuItemSpec, MenuSpec, MultiWindowEvent, MultiWindowPort,
+    NativeMenuPort, OsFamily, OsPolicy, PlatformHost, PlatformPortError, SecondaryWindowDescriptor,
+    WindowOwnership, WindowState,
 };
 
 #[cfg(windows)]
@@ -160,12 +162,22 @@ pub type CurrentClipboard = adapter::windows::clipboard::WindowsClipboard;
 #[cfg(not(windows))]
 pub type CurrentClipboard = adapter::clipboard::PortableClipboard;
 
+#[cfg(windows)]
+pub type CurrentNativeMenu = adapter::windows::menu::WindowsNativeMenu;
+#[cfg(not(windows))]
+pub type CurrentNativeMenu = adapter::menu::HeadlessNativeMenu;
+
 pub type CurrentFileDialog = adapter::file_dialog::NativeFileDialog;
 pub type CurrentFileDrop = adapter::file_drop::NativeFileDrop;
 
 /// Returns the clipboard adapter for the OS this binary was built for.
 pub fn clipboard() -> CurrentClipboard {
     CurrentClipboard::default()
+}
+
+/// Returns the native menu adapter for the OS this binary was built for.
+pub fn native_menu() -> CurrentNativeMenu {
+    CurrentNativeMenu::default()
 }
 
 /// Returns the native file open/save dialog adapter for the OS this binary was built for.

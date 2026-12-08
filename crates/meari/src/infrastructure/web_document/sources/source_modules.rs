@@ -38,7 +38,12 @@ impl super::super::Inner {
         if let Some(callbacks) = &self.callbacks {
             self.frame.sync_text_controls(&callbacks.text_paths())?;
         }
+        self.inputs = projection.input_bindings();
         self.module_program = Some(program);
+        super::super::controls::form_inputs::sync_controlled_controls(
+            &self.frame,
+            &self.controlled_input_paths(),
+        )?;
         self.last_error = None;
         Ok(true)
     }
@@ -78,6 +83,7 @@ impl WebDocument {
             .map_err(super::super::frame::error)?;
         inner.application = Some(app.clone());
         inner.application_generation = app.stamp.generation;
+        inner.application_definition_revision = 1;
         inner.source_schema = app.source_schema()?;
         drop(inner);
         Ok(document)
@@ -105,12 +111,10 @@ impl WebDocument {
             return Err("prepared hook modules require their owning Web constructor".into());
         }
         for definition in program.definitions() {
-            dom::validate_source(definition)?;
+            super::source_validation::validate(definition, false)?;
         }
         let projection = program.project().map_err(message)?;
-        if projection.input_paths().next().is_some() {
-            return Err("Web module inputs require the typed property/listener adapter".into());
-        }
+        let input_bindings = projection.input_bindings();
         let document = Self::mount(
             container,
             &projection.component,
@@ -119,7 +123,13 @@ impl WebDocument {
             document_id,
             epoch,
         )?;
-        document.inner.borrow_mut().module_program = Some(program);
+        {
+            let mut inner = document.inner.borrow_mut();
+            inner.inputs = input_bindings;
+            let paths = inner.controlled_input_paths();
+            super::super::controls::form_inputs::sync_controlled_controls(&inner.frame, &paths)?;
+            inner.module_program = Some(program);
+        }
         Ok(document)
     }
 

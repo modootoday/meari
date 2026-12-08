@@ -11,6 +11,7 @@ use meari_native::infrastructure::stylesheet_assets::{self, CssAssetReference};
 use std::collections::BTreeMap;
 mod markup;
 pub(super) use markup::rewrite_components;
+pub(crate) use markup::rewrite_node_asset_urls;
 
 pub(super) struct Assets {
     pub verified: Option<VerifiedAssets>,

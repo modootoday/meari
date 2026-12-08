@@ -19,8 +19,10 @@ type Instances = BTreeMap<InstanceHandle, Instance>;
 #[derive(Clone)]
 struct Instance {
     bindings: Vec<StateBinding>,
+    definition: Component,
     definition_revision: u64,
     roots: Roots,
+    scheduler: crate::application::state_program::EffectScheduler,
 }
 struct Epoch {
     active: Cell<bool>,

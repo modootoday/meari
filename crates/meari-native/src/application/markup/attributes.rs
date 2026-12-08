@@ -113,7 +113,8 @@ pub(super) fn html_tag(tag: &str) -> Option<&str> {
                 | "DropdownMenu"
                 | "DropdownMenuContent"
                 | "DropdownMenuItem"
-                | "DropdownMenuLabel" => "div",
+                | "DropdownMenuLabel"
+                | "ErrorBoundary" => "div",
                 "article" | "main" | "header" | "footer" | "nav" | "aside" | "ul" | "ol" | "li"
                 | "strong" | "em" | "h1" | "h2" | "h4" | "h5" | "h6" | "textarea" | "select"
                 | "option" | "table" | "thead" | "tbody" | "tr" | "td" | "th" | "svg" | "path"

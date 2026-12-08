@@ -3,6 +3,7 @@ use super::super::{
     hook_expression::Bindings,
     hook_values::{Transaction, Value},
 };
+use super::projection::{apply_hook_effect_events, has_runtime_hooks};
 use super::*;
 use crate::domain::{
     Diagnostic, Span,
@@ -72,6 +73,12 @@ impl HookDocument {
     pub fn close(&mut self) {
         self.closed = true;
         self.epoch.active.set(false);
+        for instance in self.instances.values_mut() {
+            let mut empty = BTreeMap::new();
+            let _ = instance
+                .scheduler
+                .unmount(&instance.definition, &mut empty, |_, _| Ok(false));
+        }
         self.instances.clear();
         self.owner.close();
     }
@@ -149,12 +156,39 @@ impl PreparedDocument {
             .map_err(|(diagnostic, _)| diagnostic)?;
             roots.insert(binding.name.clone(), root);
         }
+        let mut scheduler = crate::application::state_program::EffectScheduler::default();
+        if has_runtime_hooks(&mount.definition) {
+            let tx = self.values();
+            let mut state_values = super::projection::roots_to_state_values(tx, &roots, |msg| {
+                Diagnostic::unsupported(mount.definition.root.span, msg)
+            })?;
+            let def_ref = &mount.definition;
+            let bindings_ref = &mount.definition.states;
+            scheduler
+                .mount(
+                    def_ref,
+                    &mut state_values,
+                    &BTreeMap::new(),
+                    |events, states_map| {
+                        apply_hook_effect_events(
+                            &mut self.candidate,
+                            bindings_ref,
+                            &mut roots,
+                            events,
+                            states_map,
+                        )
+                    },
+                )
+                .map_err(|msg| Diagnostic::unsupported(mount.definition.root.span, msg))?;
+        }
         self.instances.insert(
             mount.instance,
             Instance {
-                bindings: mount.definition.states,
+                bindings: mount.definition.states.clone(),
+                definition: mount.definition,
                 definition_revision: mount.definition_revision,
                 roots,
+                scheduler,
             },
         );
         Ok(())
@@ -170,6 +204,14 @@ impl PreparedDocument {
             .any(|instance| !active.contains(instance))
         {
             self.advance_frame()?;
+            for (handle, instance) in &mut self.instances {
+                if !active.contains(handle) {
+                    let mut empty = BTreeMap::new();
+                    let _ = instance
+                        .scheduler
+                        .unmount(&instance.definition, &mut empty, |_, _| Ok(false));
+                }
+            }
             self.instances
                 .retain(|instance, _| active.contains(instance));
         }

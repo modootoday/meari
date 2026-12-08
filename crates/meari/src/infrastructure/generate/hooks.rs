@@ -1,4 +1,4 @@
-//! Emission helpers for `useRef`, `useContext`, `useReducer`, and carrier attributes.
+//! Emission helpers for `useRef`, `useContext`, `useReducer`, `useEffect`, `useMemo`, `useCallback`, `forwardRef`, and carrier attributes.
 use super::values::{state_literal, value};
 use crate::application::Language;
 use crate::application::carriers::{
@@ -7,9 +7,13 @@ use crate::application::carriers::{
     STATE_EVENT_PREFIX, decode_interactive_event, interactive_event_jsx_name,
     interactive_kind_from_slug,
 };
+use crate::application::state_program::hooks_runtime::{
+    ERROR_BOUNDARY_ATTRIBUTE, FORWARD_REF_ATTRIBUTE, ForwardRefAttachment, HOOK_RUNTIME_ATTRIBUTE,
+    MEMO_BIND_ATTRIBUTE,
+};
 use crate::domain::{
-    Attribute, Component, Prop, Value, hooks::HookSlot, input_event::InputStateBinding,
-    state_program::StateEvent,
+    Attribute, Component, Prop, Value, effects::EffectDependency, hooks::HookSlot,
+    input_event::InputStateBinding, state_program::StateEvent,
 };
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -39,12 +43,63 @@ pub(super) fn effective_hooks(component: &Component) -> Vec<HookSlot> {
                 .iter()
                 .map(|consumer| HookSlot::Context(consumer.binding.clone())),
         )
+        .chain(
+            component
+                .effects
+                .iter()
+                .map(|effect| HookSlot::Effect(effect.id.clone())),
+        )
+        .chain(
+            component
+                .memos
+                .iter()
+                .map(|memo| HookSlot::Memo(memo.name.clone())),
+        )
+        .chain(
+            component
+                .callbacks
+                .iter()
+                .map(|cb| HookSlot::Callback(cb.name.clone())),
+        )
+        .chain(
+            component
+                .custom_hooks
+                .iter()
+                .map(|hook| HookSlot::CustomHook(hook.name.clone())),
+        )
+        .chain(
+            component
+                .forward_refs
+                .iter()
+                .map(|fwd| HookSlot::ForwardRef(fwd.ref_name.clone())),
+        )
         .collect()
 }
 
 pub(super) fn emit_tsx_hook_imports(component: &Component, code: &mut String) {
+    let mut react_hooks = Vec::new();
     if !component.refs.is_empty() {
-        code.push_str("import { useRef } from \"react\";\n");
+        react_hooks.push("useRef");
+    }
+    if !component.effects.is_empty() {
+        react_hooks.push("useEffect");
+    }
+    if !component.memos.is_empty() {
+        react_hooks.push("useMemo");
+    }
+    if !component.callbacks.is_empty() {
+        react_hooks.push("useCallback");
+    }
+    if !component.forward_refs.is_empty() {
+        react_hooks.push("useImperativeHandle");
+    }
+    if !react_hooks.is_empty() {
+        writeln!(
+            code,
+            "import {{ {} }} from \"react\";",
+            react_hooks.join(", ")
+        )
+        .unwrap();
     }
     if !component.contexts.is_empty() {
         code.push_str("import { createContext, useContext } from \"react\";\n");
@@ -81,6 +136,61 @@ pub(super) fn emit_rust_hook(component: &Component, hook: &HookSlot, code: &mut 
             }
             true
         }
+        HookSlot::Effect(id) => {
+            if let Some(effect) = component.effects.iter().find(|e| &e.id == id) {
+                writeln!(
+                    code,
+                    "    let _ = (\"meari_effect\", {:?});",
+                    serde_json::to_string(effect).unwrap()
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::Memo(name) => {
+            if let Some(memo) = component.memos.iter().find(|m| &m.name == name) {
+                writeln!(
+                    code,
+                    "    let _ = (\"meari_memo\", {:?});",
+                    serde_json::to_string(memo).unwrap()
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::Callback(name) => {
+            if let Some(cb) = component.callbacks.iter().find(|c| &c.name == name) {
+                writeln!(
+                    code,
+                    "    let _ = (\"meari_callback\", {:?});",
+                    serde_json::to_string(cb).unwrap()
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::CustomHook(name) => {
+            if let Some(hook) = component.custom_hooks.iter().find(|h| &h.name == name) {
+                writeln!(
+                    code,
+                    "    let _ = (\"meari_custom_hook\", {:?});",
+                    serde_json::to_string(hook).unwrap()
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::ForwardRef(name) => {
+            if let Some(fwd) = component.forward_refs.iter().find(|f| &f.ref_name == name) {
+                writeln!(
+                    code,
+                    "    let _ = (\"meari_forward_ref\", {:?});",
+                    serde_json::to_string(fwd).unwrap()
+                )
+                .unwrap();
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -94,6 +204,26 @@ pub(super) fn emit_rust_reducers(component: &Component, code: &mut String) {
         )
         .unwrap();
     }
+    for boundary in &component.error_boundaries {
+        writeln!(
+            code,
+            "    let _ = (\"meari_error_boundary\", {:?});",
+            serde_json::to_string(boundary).unwrap()
+        )
+        .unwrap();
+    }
+}
+
+fn emit_deps(deps: &[EffectDependency]) -> String {
+    deps.iter()
+        .map(|dep| match dep {
+            EffectDependency::Prop(name) => format!("props.{name}"),
+            EffectDependency::State(name)
+            | EffectDependency::Context(name)
+            | EffectDependency::Ref(name) => name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(super) fn emit_tsx_hook(component: &Component, hook: &HookSlot, code: &mut String) -> bool {
@@ -120,6 +250,59 @@ pub(super) fn emit_tsx_hook(component: &Component, hook: &HookSlot, code: &mut S
             }
             true
         }
+        HookSlot::Effect(id) => {
+            if let Some(effect) = component.effects.iter().find(|e| &e.id == id) {
+                let deps = if effect.mount_only {
+                    String::new()
+                } else {
+                    emit_deps(&effect.dependencies)
+                };
+                writeln!(code, "  useEffect(() => {{}}, [{deps}]);").unwrap();
+            }
+            true
+        }
+        HookSlot::Memo(name) => {
+            if let Some(memo) = component.memos.iter().find(|m| &m.name == name) {
+                let deps = emit_deps(&memo.dependencies);
+                writeln!(
+                    code,
+                    "  const {} = useMemo(() => null, [{deps}]);",
+                    memo.name
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::Callback(name) => {
+            if let Some(cb) = component.callbacks.iter().find(|c| &c.name == name) {
+                let deps = emit_deps(&cb.dependencies);
+                writeln!(
+                    code,
+                    "  const {} = useCallback(() => {{}}, [{deps}]);",
+                    cb.name
+                )
+                .unwrap();
+            }
+            true
+        }
+        HookSlot::CustomHook(_) => true,
+        HookSlot::ForwardRef(name) => {
+            if let Some(fwd) = component.forward_refs.iter().find(|f| &f.ref_name == name) {
+                let methods = fwd
+                    .methods
+                    .iter()
+                    .map(|m| format!("{m}: () => {{}}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    code,
+                    "  useImperativeHandle({}, () => ({{ {methods} }}), []);",
+                    fwd.ref_name
+                )
+                .unwrap();
+            }
+            true
+        }
         _ => false,
     }
 }
@@ -133,6 +316,18 @@ pub(super) fn emit_tsx_carrier_attribute(
     let Value::String(raw) = &attribute.value else {
         return false;
     };
+    if matches!(
+        attribute.name.as_str(),
+        HOOK_RUNTIME_ATTRIBUTE | MEMO_BIND_ATTRIBUTE | ERROR_BOUNDARY_ATTRIBUTE
+    ) {
+        return true;
+    }
+    if attribute.name == FORWARD_REF_ATTRIBUTE
+        && let Ok(fwd) = serde_json::from_str::<ForwardRefAttachment>(raw)
+    {
+        write!(code, " ref={{{}}}", fwd.ref_name).unwrap();
+        return true;
+    }
     if attribute.name == REF_ATTRIBUTE {
         write!(code, " ref={{{raw}}}").unwrap();
         return true;

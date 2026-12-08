@@ -1,4 +1,8 @@
 //! Runtime helpers for structured object-array lists, payload reducers, and carrier projection.
+use super::hooks_runtime::{
+    ERROR_BOUNDARY_ATTRIBUTE, ErrorBoundaryAttachment, FORWARD_REF_ATTRIBUTE, ForwardRefAttachment,
+    HOOK_RUNTIME_ATTRIBUTE, MEMO_BIND_ATTRIBUTE, boundary_state_str, render_memo_value,
+};
 use crate::application::carriers::{
     CLASS_CONDITION_ATTRIBUTE, ClassCondition, INPUT_BLUR_ATTRIBUTE, INTERACTIVE_BLUR_ATTRIBUTE,
     INTERACTIVE_EVENT_PREFIX, ITEM_CLICK_ATTRIBUTE, REF_ATTRIBUTE, STATE_BLUR_ATTRIBUTE,
@@ -6,9 +10,10 @@ use crate::application::carriers::{
     interactive_kind_from_slug, merge_class_attribute,
 };
 use crate::domain::{
-    Attribute, Prop, PropType, Value,
+    Attribute, Node, NodeKind, Prop, PropType, Value,
     array_value::ArrayValue,
     component_state::{StateAction, StateValue},
+    effects::AsyncBoundaryState,
     hook_expression::{Entry, Expression, Kind},
     input_event::InputStateBinding,
     interaction_events::{InteractiveEventBinding, InteractiveEventKind},
@@ -370,6 +375,136 @@ pub(super) fn project_element_carriers(
     });
     for cls in resolved_classes {
         merge_class_attribute(attributes, &cls);
+    }
+    Ok(())
+}
+
+pub(super) fn project_error_boundary(
+    tag: &mut String,
+    attributes: &mut Vec<Attribute>,
+    children: &mut Vec<Node>,
+    boundary_states: &BTreeMap<String, AsyncBoundaryState>,
+) -> Result<(), String> {
+    let mut attachment: Option<ErrorBoundaryAttachment> = None;
+    let mut fallback_nodes: Option<Vec<Node>> = None;
+    let mut pending_nodes: Option<Vec<Node>> = None;
+    for attr in attributes.iter() {
+        if attr.name == ERROR_BOUNDARY_ATTRIBUTE
+            && let Value::String(raw) = &attr.value
+        {
+            attachment = Some(
+                serde_json::from_str(raw)
+                    .map_err(|e| format!("invalid error boundary carrier: {e}"))?,
+            );
+        } else if attr.name == "fallback"
+            && let Value::NodeSlot(crate::domain::node_slots::NodeSlot::Content(nodes)) =
+                &attr.value
+        {
+            fallback_nodes = Some(nodes.clone());
+        } else if attr.name == "pendingFallback"
+            && let Value::NodeSlot(crate::domain::node_slots::NodeSlot::Content(nodes)) =
+                &attr.value
+        {
+            pending_nodes = Some(nodes.clone());
+        }
+    }
+    attributes.retain(|attr| {
+        !matches!(
+            attr.name.as_str(),
+            "fallback"
+                | "pendingFallback"
+                | "resetKeys"
+                | "status"
+                | "boundaryState"
+                | "fallbackName"
+        ) && attr.name != ERROR_BOUNDARY_ATTRIBUTE
+    });
+    let state = attachment
+        .as_ref()
+        .and_then(|att| boundary_states.get(&att.id).copied())
+        .unwrap_or(AsyncBoundaryState::Idle);
+    *tag = "div".into();
+    if let Some(att) = &attachment {
+        attributes.push(Attribute {
+            name: "data-boundary-id".into(),
+            value: Value::String(att.id.clone()),
+        });
+    }
+    attributes.push(Attribute {
+        name: "data-boundary-state".into(),
+        value: Value::String(boundary_state_str(state).into()),
+    });
+    if state == AsyncBoundaryState::Failed
+        && let Some(nodes) = fallback_nodes
+    {
+        *children = nodes;
+    } else if state == AsyncBoundaryState::Pending
+        && let Some(nodes) = pending_nodes
+    {
+        *children = nodes;
+    }
+    Ok(())
+}
+
+pub(super) fn project_hook_carriers(
+    path: &str,
+    attributes: &mut Vec<Attribute>,
+    children: &mut Vec<Node>,
+    memo_values: &BTreeMap<String, StateValue>,
+    refs: &mut BTreeMap<String, String>,
+    forward_refs: &mut BTreeMap<String, ForwardRefAttachment>,
+) -> Result<(), String> {
+    let mut memo_bind: Option<super::hooks_runtime::MemoElementBindings> = None;
+    for attr in attributes.iter() {
+        let Value::String(raw) = &attr.value else {
+            continue;
+        };
+        if attr.name == MEMO_BIND_ATTRIBUTE {
+            memo_bind = Some(
+                serde_json::from_str(raw).map_err(|e| format!("invalid memo bind carrier: {e}"))?,
+            );
+        } else if attr.name == FORWARD_REF_ATTRIBUTE {
+            let fwd: ForwardRefAttachment = serde_json::from_str(raw)
+                .map_err(|e| format!("invalid forwardRef carrier: {e}"))?;
+            refs.insert(fwd.ref_name.clone(), path.to_owned());
+            forward_refs.insert(fwd.ref_name.clone(), fwd);
+        }
+    }
+    attributes
+        .retain(|attr| attr.name != HOOK_RUNTIME_ATTRIBUTE && attr.name != MEMO_BIND_ATTRIBUTE);
+    if let Some(bind) = memo_bind {
+        if let Some(memo_name) = bind.text_memo
+            && let Some(val) = memo_values.get(&memo_name)
+        {
+            let rendered = render_memo_value(val)?;
+            if let Some(first_text) = children
+                .iter_mut()
+                .find(|child| matches!(child.kind, NodeKind::Text(_)))
+            {
+                first_text.kind = NodeKind::Text(rendered);
+            } else {
+                children.insert(
+                    0,
+                    Node {
+                        kind: NodeKind::Text(rendered),
+                        span: crate::domain::Span::default(),
+                    },
+                );
+            }
+        }
+        for (attr_name, memo_name) in bind.attr_memos {
+            if let Some(val) = memo_values.get(&memo_name) {
+                let rendered = render_memo_value(val)?;
+                if let Some(existing) = attributes.iter_mut().find(|a| a.name == attr_name) {
+                    existing.value = rendered;
+                } else {
+                    attributes.push(Attribute {
+                        name: attr_name,
+                        value: rendered,
+                    });
+                }
+            }
+        }
     }
     Ok(())
 }

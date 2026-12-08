@@ -11,6 +11,7 @@ pub mod host;
 pub mod render;
 pub mod report;
 pub mod scroll;
+pub mod timeline;
 // Contact-sheet writer lives with the report it illustrates; path kept for callers.
 pub use report::sheet;
 

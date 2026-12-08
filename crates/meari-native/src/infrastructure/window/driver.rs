@@ -114,6 +114,7 @@ impl NativeWindowDriver {
                 turns: HashMap::new(),
                 closes: HashMap::new(),
                 pending_removals: HashSet::new(),
+                multi_window: init_multi_window(host),
                 #[cfg(test)]
                 timer_destroy_traces: HashMap::new(),
                 lifecycle_deadline: None,
@@ -143,6 +144,7 @@ impl NativeWindowDriver {
                 turns: HashMap::new(),
                 closes: HashMap::new(),
                 pending_removals: HashSet::new(),
+                multi_window: init_multi_window(host),
                 #[cfg(test)]
                 timer_destroy_traces: HashMap::new(),
                 lifecycle_deadline: None,
@@ -207,6 +209,7 @@ impl NativeWindowDriver {
                 turns: HashMap::new(),
                 closes: HashMap::new(),
                 pending_removals: HashSet::new(),
+                multi_window: init_multi_window(handle.id()),
                 #[cfg(test)]
                 timer_destroy_traces: HashMap::new(),
                 lifecycle_deadline: None,
@@ -263,6 +266,71 @@ impl NativeWindowDriver {
             |errors| errors.clone(),
         )
     }
+    pub fn multi_window(&self) -> &MultiWindowRegistry {
+        &self.application.multi_window
+    }
+    pub fn multi_window_mut(&mut self) -> &mut MultiWindowRegistry {
+        &mut self.application.multi_window
+    }
+    pub fn shared_state(&self) -> &SharedAppState {
+        self.application.multi_window.shared_state()
+    }
+    /// Queues a `WindowStamp`-isolated secondary window sharing this driver's [`SharedAppState`].
+    pub fn open_secondary_window<H: NativeWindowHost>(
+        &mut self,
+        runtime: Rc<RefCell<NativeHostRuntime<H>>>,
+        descriptor: &meari_platform::SecondaryWindowDescriptor,
+    ) -> Result<
+        (u64, crate::domain::window_lifecycle::WindowStamp),
+        meari_platform::PlatformPortError,
+    > {
+        let handle = runtime
+            .try_borrow()
+            .map_err(|_| {
+                meari_platform::PlatformPortError::Unavailable("native host is borrowed".into())
+            })?
+            .document();
+        let host_id = handle.id();
+        let stamp = self
+            .application
+            .multi_window
+            .register_secondary_with_id(host_id, descriptor)?;
+        let port = match native_host::window_port::port(runtime) {
+            Ok(port) => port,
+            Err(error) => {
+                let _ = self.application.multi_window.close_cascade(host_id);
+                return Err(meari_platform::PlatformPortError::Unavailable(error));
+            }
+        };
+        let proxy = self.application.inner.proxy.clone();
+        let mut renderer = NativeWindowRenderer::new();
+        renderer.set_host_id(host_id);
+        self.application
+            .inner
+            .add_window(WindowConfig::with_attributes(
+                access::facade(handle),
+                renderer,
+                WindowAttributes::default()
+                    .with_title(descriptor.title.clone())
+                    .with_surface_size(winit::dpi::LogicalSize::new(
+                        f64::from(descriptor.width),
+                        f64::from(descriptor.height),
+                    ))
+                    .with_resizable(descriptor.resizable)
+                    .with_visible(false),
+            ));
+        let wake = NativeWindowWake {
+            host: host_id,
+            proxy,
+            pending: Arc::new(AtomicU8::new(0)),
+            closed: Arc::new(AtomicBool::new(false)),
+            timers: Default::default(),
+            user_close: Default::default(),
+        };
+        self.application.hosts.insert(host_id, port);
+        self.application.wakes.insert(host_id, wake);
+        Ok((host_id, stamp))
+    }
 }
 impl ApplicationHandler for NativeWindowDriver {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
@@ -300,6 +368,17 @@ impl Drop for NativeWindowDriver {
     }
 }
 
+pub(super) fn init_multi_window(host: u64) -> MultiWindowRegistry {
+    let root_stamp = crate::domain::window_lifecycle::WindowStamp {
+        owner: host,
+        epoch: 1,
+        surface: 1,
+    };
+    let mut multi_window = MultiWindowRegistry::new();
+    let _ = multi_window.register_root(host, "Meari Native".into(), 800, 600, root_stamp);
+    multi_window
+}
+
 pub(super) fn shell(
     event_loop: &blitz_shell::EventLoop,
     handle: &NativeDocumentHandle,
@@ -323,9 +402,11 @@ pub(super) fn configure_shell(
         .try_with(|document| document.viewport.clone())
         .map_err(|error| error.to_string())?;
     let proxy = inner.proxy.clone();
+    let mut renderer = NativeWindowRenderer::new();
+    renderer.set_host_id(handle.id());
     inner.add_window(WindowConfig::with_attributes(
         access::facade(handle.clone()),
-        NativeWindowRenderer::new(),
+        renderer,
         WindowAttributes::default()
             .with_title(options.title)
             .with_surface_size(winit::dpi::LogicalSize::new(

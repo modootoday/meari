@@ -356,23 +356,25 @@ impl BaseDocument {
     }
 
     pub fn make_stylesheet(&self, css: impl AsRef<str>, origin: Origin) -> DocumentStyleSheet {
-        let data = Stylesheet::from_str(
+        // Meari: preserve `@container` blocks by injecting `CssRule::Container` rules for Servo-mode Stylo.
+        let data = crate::container_query::rules::parse_stylesheet_with_containers(
             css.as_ref(),
-            self.url.url_extra_data(),
-            origin,
-            ServoArc::new(self.guard.wrap(MediaList::empty())),
-            self.guard.clone(),
-            Some(&StylesheetLoader {
-                tx: self.tx.clone(),
-                doc_id: self.id,
-                net_provider: self.net_provider.clone(),
-                shell_provider: self.shell_provider.clone(),
-                abort_signal: self.abort_signal.clone(),
-                import_depth: 0,
-            }),
-            None,
-            QuirksMode::NoQuirks,
-            AllowImportRules::Yes,
+            crate::container_query::rules::StylesheetParseOptions {
+                url_data: self.url.url_extra_data(),
+                origin,
+                media: ServoArc::new(self.guard.wrap(MediaList::empty())),
+                shared_lock: self.guard.clone(),
+                loader: Some(&StylesheetLoader {
+                    tx: self.tx.clone(),
+                    doc_id: self.id,
+                    net_provider: self.net_provider.clone(),
+                    shell_provider: self.shell_provider.clone(),
+                    abort_signal: self.abort_signal.clone(),
+                    import_depth: 0,
+                }),
+                quirks_mode: QuirksMode::NoQuirks,
+                allow_import_rules: AllowImportRules::Yes,
+            },
         );
 
         DocumentStyleSheet(ServoArc::new(data))

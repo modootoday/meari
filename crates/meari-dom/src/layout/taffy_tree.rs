@@ -112,17 +112,26 @@ impl LayoutPassState<'_> {
                 }
 
                 if *element_data.name.local == *"select" {
+                    // Meari: measure `<select>` intrinsic width from its `<option>` labels plus dropdown chevron space.
+                    let intrinsic = crate::font_metrics::measure_select_intrinsic(
+                        self.doc,
+                        dom_node_id(node_id),
+                        font_size.unwrap_or(16.0),
+                        resolved_line_height.unwrap_or(19.2),
+                    );
+                    let node = &self.nodes[dom_node_id(node_id)];
                     return compute_leaf_layout(
                         inputs,
                         &node.layout_style(),
                         resolve_calc_value,
                         |_known_size, _available_space| taffy::Size {
                             width: match inputs.available_space.width {
-                                AvailableSpace::Definite(limit) => limit.min(200.0),
-                                AvailableSpace::MinContent => 0.0,
-                                AvailableSpace::MaxContent => 200.0,
+                                AvailableSpace::Definite(limit) => limit.min(intrinsic.width),
+                                AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+                                    intrinsic.width
+                                }
                             },
-                            height: resolved_line_height.unwrap_or(16.0),
+                            height: intrinsic.height,
                         },
                     );
                 }
@@ -132,6 +141,29 @@ impl LayoutPassState<'_> {
                         // if the input type is hidden, hide it
                         Some("hidden") => {
                             return taffy::LayoutOutput::HIDDEN;
+                        }
+                        // Meari: Chromium-aligned default intrinsic sizes for color and range inputs.
+                        Some("color") => {
+                            return compute_leaf_layout(
+                                inputs,
+                                &node.layout_style(),
+                                resolve_calc_value,
+                                |_known_size, _available_space| taffy::Size {
+                                    width: 44.0,
+                                    height: 23.0,
+                                },
+                            );
+                        }
+                        Some("range") => {
+                            return compute_leaf_layout(
+                                inputs,
+                                &node.layout_style(),
+                                resolve_calc_value,
+                                |_known_size, _available_space| taffy::Size {
+                                    width: 129.0,
+                                    height: 24.0,
+                                },
+                            );
                         }
                         Some("checkbox") => {
                             return compute_leaf_layout(

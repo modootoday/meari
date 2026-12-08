@@ -98,6 +98,9 @@ pub(super) fn element_with_context<'a>(
     if let Some(expanded) = contexts.expand_local_component(&tag, e)? {
         return Ok(expanded);
     }
+    if let Some(expanded) = hooks::forward_ref::expand_local_forward_ref(&tag, e, contexts)? {
+        return Ok(expanded);
+    }
     let mut attributes = Vec::new();
     for attr in &e.opening_element.attributes {
         let JSXAttributeItem::Attribute(a) = attr else {
@@ -133,7 +136,41 @@ pub(super) fn element_with_context<'a>(
             attributes.push(cond_attr);
             continue;
         }
-        if let Some(JSXAttributeValue::ExpressionContainer(container)) = &a.value
+        if tag == "ErrorBoundary" && name.name == "resetKeys" {
+            let Some(JSXAttributeValue::ExpressionContainer(container)) = &a.value else {
+                return Err(err(
+                    a.as_ref(),
+                    "ErrorBoundary resetKeys requires an array expression",
+                ));
+            };
+            let expr = container
+                .expression
+                .as_expression()
+                .ok_or_else(|| err(a.as_ref(), "ErrorBoundary resetKeys array required"))?;
+            let raw_keys = hooks::boundary::extract_raw_reset_keys(expr)?;
+            attributes.push(Attribute {
+                name: hooks::boundary::RAW_RESET_KEYS_ATTR.into(),
+                value: Value::String(serde_json::to_string(&raw_keys).unwrap()),
+            });
+            continue;
+        }
+        let is_callback_ref = a.value.as_ref().is_some_and(|val| {
+            let JSXAttributeValue::ExpressionContainer(container) = val else {
+                return false;
+            };
+            let Some(expr) = container.expression.as_expression() else {
+                return false;
+            };
+            match expr {
+                Expression::Identifier(id) => contexts.callback_names.contains(id.name.as_str()),
+                Expression::StaticMemberExpression(member) => {
+                    matches!(&member.object, Expression::Identifier(id) if contexts.custom_obj_names.contains(id.name.as_str()))
+                }
+                _ => false,
+            }
+        });
+        if !is_callback_ref
+            && let Some(JSXAttributeValue::ExpressionContainer(container)) = &a.value
             && let Some(expression) = container.expression.as_expression()
             && let Some(event_attr) = events::lower_event_attribute(&tag, &name.name, expression)?
         {
