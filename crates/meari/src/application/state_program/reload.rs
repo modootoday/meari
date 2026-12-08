@@ -69,8 +69,14 @@ impl StateProgram {
             .ok_or("source definition revision exhausted")?;
         let schema = Self::schema(&definition);
         let disposition = match policy {
-            ReloadPolicy::PreserveCompatible => ReloadDisposition::Preserved,
+            ReloadPolicy::PreserveCompatible => {
+                candidate.definition = definition;
+                candidate.run_commit_effects()?;
+                ReloadDisposition::Preserved
+            }
             ReloadPolicy::Reset => {
+                candidate.unmount()?;
+                candidate.unmounted = false;
                 candidate.state.unmount(&candidate.owner)?;
                 candidate.owner = candidate.state.mount(
                     None,
@@ -78,10 +84,30 @@ impl StateProgram {
                     definition.name.clone(),
                     schema,
                 )?;
+                candidate.definition = definition;
+                candidate.scheduler = super::EffectScheduler::default();
+                let mut values = candidate.state.snapshot(&candidate.owner)?.values;
+                let definition_ref = &candidate.definition;
+                let state_ref = &mut candidate.state;
+                let owner_ref = &candidate.owner;
+                let props_ref = &candidate.props;
+                candidate.scheduler.mount(
+                    definition_ref,
+                    &mut values,
+                    props_ref,
+                    |events, states_map| {
+                        super::apply_effect_events(
+                            definition_ref,
+                            state_ref,
+                            owner_ref,
+                            events,
+                            states_map,
+                        )
+                    },
+                )?;
                 ReloadDisposition::Reset
             }
         };
-        candidate.definition = definition;
         candidate.project()?;
         Ok(PreparedReplacement {
             baseline: self.snapshot()?,

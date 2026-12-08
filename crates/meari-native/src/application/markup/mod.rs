@@ -43,6 +43,7 @@ pub struct Markup {
     pub classes: String,
     pub elements: Vec<Element>,
     pub refs: BTreeMap<String, String>,
+    pub forward_refs: BTreeMap<String, meari::application::state_program::ForwardRefAttachment>,
     pub interactive_events:
         BTreeMap<String, Vec<meari::domain::interaction_events::InteractiveEventBinding>>,
     panels: BTreeMap<(String, String), String>,

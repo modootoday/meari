@@ -82,6 +82,9 @@ impl WebDocument {
                 };
                 let result = (|| {
                     let mut inner = owner.borrow_mut();
+                    if inner.overlay_blocks_event(&event) {
+                        return Ok(());
+                    }
                     if !input && let Some(path) = inner.radio_event_path(&event)? {
                         event.prevent_default();
                         inner.dispatch_radio(&path, None)?;

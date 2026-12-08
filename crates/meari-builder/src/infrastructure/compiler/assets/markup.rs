@@ -82,52 +82,60 @@ fn visit(
     manifest: &AssetManifest,
     references: &mut Vec<MarkupAssetReference>,
 ) -> Result<(), BuildFailure> {
-    fn walk(
-        node: &mut Node,
-        file: &BuildPath,
-        manifest: &AssetManifest,
-        references: &mut Vec<MarkupAssetReference>,
-    ) -> Result<(), BuildFailure> {
-        if let NodeKind::Text(Value::Repeat(repeat)) = &mut node.kind {
-            walk(&mut repeat.template, file, manifest, references)?;
-        }
-        if let NodeKind::Element {
-            attributes,
-            children,
-            tag,
-        } = &mut node.kind
-        {
-            for attribute in attributes {
-                if !matches!(attribute.name.as_str(), "src" | "poster")
-                    || !tag.starts_with(|ch: char| ch.is_ascii_lowercase())
-                {
-                    continue;
-                }
-                if let Value::String(url) = &mut attribute.value {
-                    let (source, output) = resolve(file, url, manifest).map_err(|message| {
-                        BuildFailure::source(
-                            file.clone(),
-                            Diagnostic::unsupported(node.span, message),
-                        )
-                    })?;
-                    references.push(MarkupAssetReference {
-                        file: file.clone(),
-                        span: node.span,
-                        attribute: attribute.name.clone(),
-                        original_url: url.clone(),
-                        source,
-                        url: output.clone(),
-                    });
-                    *url = output;
-                }
-            }
-            for child in children {
-                walk(child, file, manifest, references)?;
-            }
-        }
-        Ok(())
+    walk_node(&mut component.root, file, manifest, references)
+}
+
+pub(crate) fn rewrite_node_asset_urls(
+    root: &mut Node,
+    file: &BuildPath,
+    manifest: &AssetManifest,
+) -> Result<Vec<MarkupAssetReference>, BuildFailure> {
+    let mut references = Vec::new();
+    walk_node(root, file, manifest, &mut references)?;
+    Ok(references)
+}
+
+fn walk_node(
+    node: &mut Node,
+    file: &BuildPath,
+    manifest: &AssetManifest,
+    references: &mut Vec<MarkupAssetReference>,
+) -> Result<(), BuildFailure> {
+    if let NodeKind::Text(Value::Repeat(repeat)) = &mut node.kind {
+        walk_node(&mut repeat.template, file, manifest, references)?;
     }
-    walk(&mut component.root, file, manifest, references)
+    if let NodeKind::Element {
+        attributes,
+        children,
+        tag,
+    } = &mut node.kind
+    {
+        for attribute in attributes {
+            if !matches!(attribute.name.as_str(), "src" | "poster")
+                || !tag.starts_with(|ch: char| ch.is_ascii_lowercase())
+            {
+                continue;
+            }
+            if let Value::String(url) = &mut attribute.value {
+                let (source, output) = resolve(file, url, manifest).map_err(|message| {
+                    BuildFailure::source(file.clone(), Diagnostic::unsupported(node.span, message))
+                })?;
+                references.push(MarkupAssetReference {
+                    file: file.clone(),
+                    span: node.span,
+                    attribute: attribute.name.clone(),
+                    original_url: url.clone(),
+                    source,
+                    url: output.clone(),
+                });
+                *url = output;
+            }
+        }
+        for child in children {
+            walk_node(child, file, manifest, references)?;
+        }
+    }
+    Ok(())
 }
 
 pub(in super::super) fn rewrite_components(

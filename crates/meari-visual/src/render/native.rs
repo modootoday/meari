@@ -1,11 +1,17 @@
 //! Native path: offscreen CPU raster through the production InteractiveDocument.
-use crate::scroll::Offset;
+use crate::{scroll::Offset, timeline::Timeline};
 use blitz_dom::ScrollBehavior;
 use meari_native::{
     application::Renderer, domain::Viewport, infrastructure::document::InteractiveDocument,
 };
 
-pub fn render(source: &str, css: &str, dark: bool, scroll: &[Offset]) -> Result<Vec<u8>, String> {
+pub fn render(
+    source: &str,
+    css: &str,
+    dark: bool,
+    scroll: &[Offset],
+    timeline: Option<&Timeline>,
+) -> Result<Vec<u8>, String> {
     let component = meari::parse(source, meari::application::Language::Tsx)
         .map_err(|d| format!("parse: {}", d.message))?;
     let viewport = Viewport {
@@ -14,6 +20,11 @@ pub fn render(source: &str, css: &str, dark: bool, scroll: &[Offset]) -> Result<
         dark,
     };
     let mut document = InteractiveDocument::new(component, css, viewport.clone())?;
+    if let Some(timeline) = timeline {
+        document
+            .renderer
+            .layout(&viewport, timeline.time_seconds())?;
+    }
     if scroll.is_empty() {
         return document.renderer.rasterize(&viewport);
     }

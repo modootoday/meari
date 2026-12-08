@@ -32,8 +32,10 @@ pub use input::cursor::{apply_cursor_kind, map_cursor_kind};
 pub use input::file_drop::normalize_dropped_paths;
 mod forwarding;
 mod lifecycle;
+mod multi_window;
 mod parent;
 mod parent_client;
+pub use multi_window::{MultiWindowRegistry, SharedAppState};
 #[cfg(feature = "test-support")]
 pub use parent::test_support;
 pub use parent_client::{NativeCheckedParentClient, NativeParentClientError};
@@ -79,6 +81,7 @@ struct Application {
     turns: HashMap<u64, scheduling::HostSchedule>,
     closes: HashMap<u64, scheduling::HostSchedule>,
     pending_removals: HashSet<WindowId>,
+    multi_window: MultiWindowRegistry,
     #[cfg(test)]
     timer_destroy_traces: HashMap<WindowId, Arc<std::sync::Mutex<timers::TimerBook>>>,
     lifecycle_deadline: Option<(std::time::Instant, winit::event_loop::ControlFlow)>,

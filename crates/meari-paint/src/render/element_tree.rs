@@ -274,8 +274,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 // Save it so that the mask can be drawn untransformed by scroll offsets.
                 let unscrolled_transform = cx.transform;
 
-                let filter = convert_filters(&effects.filter.0).map(Arc::new);
-                let backdrop_filter = convert_filters(&effects.backdrop_filter.0).map(Arc::new);
+                // Meari: resolve `currentColor` for `filter` / `backdrop-filter` and preserve rounded clips for backdrop layers.
+                let current_color = styles.clone_color();
+                let filter = convert_filters(&effects.filter.0, &current_color).map(Arc::new);
+                let backdrop_filter =
+                    convert_filters(&effects.backdrop_filter.0, &current_color).map(Arc::new);
 
                 // Adjust effect layer clip by filter expansion area
                 //
@@ -290,11 +293,16 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     .map(|f| f.expansion_rect())
                     .unwrap_or(Rect::ZERO);
 
-                let mut effect_layer_clip = cx.frame.border_box_path().bounding_box();
-                effect_layer_clip.x0 += filter_expansion_area.x0;
-                effect_layer_clip.y0 += filter_expansion_area.y0;
-                effect_layer_clip.x1 += filter_expansion_area.x1;
-                effect_layer_clip.y1 += filter_expansion_area.y1;
+                let effect_layer_shape = if filter.is_none() && backdrop_filter.is_some() {
+                    cx.frame.border_box_path()
+                } else {
+                    let mut effect_layer_clip = cx.frame.border_box_path().bounding_box();
+                    effect_layer_clip.x0 += filter_expansion_area.x0;
+                    effect_layer_clip.y0 += filter_expansion_area.y0;
+                    effect_layer_clip.x1 += filter_expansion_area.x1;
+                    effect_layer_clip.y1 += filter_expansion_area.y1;
+                    effect_layer_clip.into_path(0.1)
+                };
 
                 // Opacity/Filter layer if box has opacity or a filter.
                 // Clipped to border-box as it needs to include the background and borders.
@@ -303,11 +311,14 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                     has_opacity || filter.is_some() || backdrop_filter.is_some(),
                     opacity,
                     cx.transform,
-                    &effect_layer_clip,
+                    &effect_layer_shape,
                     filter,
                     backdrop_filter,
                     |scene| {
-                        cx.draw_background(scene);
+                        // Meari: skip UA range gradient when painting unstyled `<input type="range">` native chrome.
+                        if !cx.is_unstyled_range_input() {
+                            cx.draw_background(scene);
+                        }
                         cx.draw_inset_box_shadow(scene);
                         cx.draw_table_row_backgrounds(scene);
                         cx.draw_table_borders(scene);

@@ -23,28 +23,15 @@ impl Components {
     pub fn validate_web(&self) -> Result<(), BuildFailure> {
         if let Some(modules) = &self.modules {
             for (path, module) in &modules.modules.modules {
-                meari::application::dom::validate_source(&module.component)
+                validate_web_component(&module.component)
                     .map_err(|message| BuildFailure::file(path.clone(), message))?;
             }
             let program = modules.program("builder-web-preflight".into(), 1)?;
-            let projection = program
+            let _projection = program
                 .project()
                 .map_err(|error| BuildFailure::source(error.file, error.diagnostic))?;
-            if let Some(path) = projection.input_paths().next() {
-                let origin = projection
-                    .origins
-                    .get(path)
-                    .ok_or("module input origin missing")?;
-                return Err(BuildFailure::source(
-                    origin.module.clone(),
-                    meari::domain::Diagnostic::unsupported(
-                        origin.span,
-                        "Web module inputs require the typed property/listener adapter",
-                    ),
-                ));
-            }
         } else {
-            meari::application::dom::validate_source(&self.definition.component)?;
+            validate_web_component(&self.definition.component)?;
             let program = meari::application::state_program::StateProgram::mount(
                 self.projected.clone(),
                 "builder-web-preflight".into(),
@@ -56,6 +43,60 @@ impl Components {
         meari::application::dom::prepare(&self.projected)?;
         Ok(())
     }
+}
+
+fn validate_web_component(component: &Component) -> Result<(), String> {
+    fn visit(node: &meari::domain::Node) -> Result<(), String> {
+        use meari::domain::{
+            NodeKind, Value, host_callbacks::CallbackSource, node_slots::NodeSlot,
+        };
+        match &node.kind {
+            NodeKind::Text(Value::NodeSlot(NodeSlot::Content(nodes))) => {
+                for child in nodes {
+                    visit(child)?;
+                }
+            }
+            NodeKind::Text(Value::Repeat(repeat)) => return visit(&repeat.template),
+            NodeKind::Element {
+                attributes,
+                children,
+                ..
+            } => {
+                for attribute in attributes {
+                    let callback_source = match &attribute.value {
+                        Value::Callback(handler) => Some(handler.source),
+                        Value::BoundCallback(handler) => Some(handler.source),
+                        _ => None,
+                    };
+                    if callback_source == Some(CallbackSource::BooleanValue) {
+                        return Err(
+                            "Web Boolean callbacks require the controlled widget adapter".into(),
+                        );
+                    }
+                    if matches!(
+                        attribute.value,
+                        Value::Callback(_) | Value::BoundCallback(_)
+                    ) {
+                        return Err(
+                            "Web host callback events require the scoped callback listener adapter"
+                                .into(),
+                        );
+                    }
+                    if let Value::NodeSlot(NodeSlot::Content(nodes)) = &attribute.value {
+                        for child in nodes {
+                            visit(child)?;
+                        }
+                    }
+                }
+                for child in children {
+                    visit(child)?;
+                }
+            }
+            NodeKind::Text(_) => {}
+        }
+        Ok(())
+    }
+    visit(&component.root)
 }
 
 pub(super) fn prepare(

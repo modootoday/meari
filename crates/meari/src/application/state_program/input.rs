@@ -36,6 +36,9 @@ impl StateProgram {
         handler: &InputHandler,
         payload: &InputPayload,
     ) -> Result<StateProjection, String> {
+        if self.unmounted {
+            return Err("cannot dispatch input onto an unmounted component".into());
+        }
         if handler.instance != self.owner || handler.definition_revision != self.definition_revision
         {
             return Err("stale or foreign source input handler".into());
@@ -46,6 +49,7 @@ impl StateProgram {
         program
             .state
             .dispatch(&program.owner, revision, &[action])?;
+        program.run_commit_effects()?;
         let projection = program.project()?;
         *self = program;
         Ok(projection)

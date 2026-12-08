@@ -101,6 +101,7 @@ pub fn screenshot(
     html_path: &Path,
     png_path: &Path,
     scroll: &[crate::scroll::Offset],
+    timeline: Option<&crate::timeline::Timeline>,
 ) -> Result<Vec<u8>, String> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/cdp-screenshot.mjs");
     let mut command = Command::new("node");
@@ -109,6 +110,11 @@ pub fn screenshot(
     if let Some(conf) = crate::host::chrome_fontconfig(dir)? {
         command.env("FONTCONFIG_FILE", conf);
     }
+    let script_expr = format!(
+        "{}{}",
+        crate::scroll::script(scroll),
+        crate::timeline::script(timeline)
+    );
     let output = command
         .arg(script)
         .arg(chrome)
@@ -116,7 +122,7 @@ pub fn screenshot(
         .arg(png_path)
         .arg(crate::WIDTH.to_string())
         .arg(crate::HEIGHT.to_string())
-        .arg(crate::scroll::script(scroll))
+        .arg(script_expr)
         .output()
         .map_err(|e| format!("node: {e}"))?;
     if !output.status.success() {

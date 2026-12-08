@@ -175,3 +175,91 @@ impl FontMetricsProvider for BlitzFontMetricsProvider {
         style::values::computed::Length::from(Au::from_f32_px(size))
     }
 }
+
+// Meari: measure `<select>` intrinsic width from its widest `<option>` label plus dropdown chevron space.
+pub(crate) fn measure_select_intrinsic(
+    doc: &mut crate::BaseDocument,
+    select_id: crate::NodeId,
+    font_size: f32,
+    line_height: f32,
+) -> taffy::Size<f32> {
+    let nodes = &doc.nodes;
+    let font_ctx = &doc.font_ctx;
+    let layout_ctx = &mut doc.layout_ctx;
+    let mut labels = Vec::new();
+    let mut pending = Vec::new();
+    if let Some(node) = nodes.get(select_id) {
+        pending.extend(node.children.iter().copied().rev());
+    }
+    while let Some(child_id) = pending.pop() {
+        let Some(child) = nodes.get(child_id) else {
+            continue;
+        };
+        if child
+            .data
+            .is_element_with_tag_name(&markup5ever::local_name!("option"))
+        {
+            let text = child
+                .attr(markup5ever::local_name!("label"))
+                .map(str::to_owned)
+                .unwrap_or_else(|| child.text_content());
+            let trimmed = text.trim().to_owned();
+            if !trimmed.is_empty() {
+                labels.push(trimmed);
+            }
+        } else if child
+            .data
+            .is_element_with_tag_name(&markup5ever::local_name!("optgroup"))
+        {
+            pending.extend(child.children.iter().copied().rev());
+        }
+    }
+    let families: Vec<parley::FontFamilyName<'static>> = nodes
+        .get(select_id)
+        .and_then(|node| node.primary_styles())
+        .map(|styles| {
+            styles
+                .get_font()
+                .font_family
+                .families
+                .iter()
+                .map(|family| match family {
+                    style::values::computed::font::SingleFontFamily::FamilyName(name) => {
+                        parley::FontFamilyName::Named(std::borrow::Cow::Owned(
+                            name.name.to_string(),
+                        ))
+                    }
+                    style::values::computed::font::SingleFontFamily::Generic(generic) => {
+                        parley::FontFamilyName::Generic(
+                            crate::stylo_to_parley::generic_font_family(*generic),
+                        )
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let max_text_width = if labels.is_empty() {
+        font_size * 2.5
+    } else {
+        let mut fonts = font_ctx.lock().unwrap();
+        let mut max_w = 0.0f32;
+        for label in &labels {
+            let mut builder = layout_ctx.ranged_builder(&mut fonts, label, 1.0, true);
+            builder.push_default(parley::StyleProperty::FontSize(font_size));
+            if !families.is_empty() {
+                builder.push_default(parley::StyleProperty::FontFamily(parley::FontFamily::List(
+                    std::borrow::Cow::Borrowed(&families),
+                )));
+            }
+            let mut layout = builder.build(label);
+            layout.break_all_lines(None);
+            max_w = max_w.max(layout.width());
+        }
+        max_w
+    };
+    let chevron_space = (font_size * 1.4).max(20.0);
+    taffy::Size {
+        width: (max_text_width + chevron_space).ceil(),
+        height: line_height.max(font_size * 1.2),
+    }
+}

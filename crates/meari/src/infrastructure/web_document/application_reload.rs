@@ -1,5 +1,8 @@
 use super::{PreparedSourceReplacement, WebDocument, frame::error};
-use crate::application::app_bundle::{AppBuildStamp, ApplicationDefinition};
+use crate::application::{
+    app_bundle::{AppBuildStamp, ApplicationDefinition},
+    hmr::WebFrameAck,
+};
 
 pub struct PreparedApplicationReplacement {
     baseline: AppBuildStamp,
@@ -147,6 +150,14 @@ impl WebDocument {
         }
         inner.application = Some(definition);
         inner.application_generation = inner.application_generation.max(stamp.generation);
+        inner.application_definition_revision =
+            inner.application_definition_revision.saturating_add(1);
         Ok(stamp)
+    }
+
+    /// Hot-swap CSS without remounting components and emit a WebFrameAck receipt.
+    pub fn commit_css_hot_swap(&mut self, revision: u64, css: &str) -> Result<WebFrameAck, String> {
+        self.replace_stylesheet(css)?;
+        self.dom_receipt(revision)
     }
 }

@@ -59,6 +59,7 @@ pub struct NativeWindowRenderer {
     pub(crate) render_timings: metrics::RenderTimings,
     pub(crate) frame_timings: WindowFrameTimings,
     pub(crate) resize_received: Option<Instant>,
+    pub(crate) host_id: Option<u64>,
 }
 impl Default for NativeWindowRenderer {
     fn default() -> Self {
@@ -80,7 +81,14 @@ impl NativeWindowRenderer {
             render_timings: Default::default(),
             frame_timings: Default::default(),
             resize_received: None,
+            host_id: None,
         }
+    }
+    pub(crate) fn set_host_id(&mut self, host_id: u64) {
+        self.host_id = Some(host_id);
+    }
+    pub(crate) fn host_id(&self) -> Option<u64> {
+        self.host_id
     }
     /// Selection is only allowed before a surface exists.
     pub fn select(&mut self, choice: WindowRendererChoice) -> Result<(), String> {

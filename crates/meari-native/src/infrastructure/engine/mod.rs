@@ -4,11 +4,13 @@ use crate::{
 };
 use blitz_html::HtmlDocument;
 mod custom_surfaces;
+pub mod filter_fallback;
 pub mod generic_fonts;
 mod input_width;
 mod progress;
 #[cfg(feature = "window")]
 pub(crate) mod surface_slots;
+mod timeline;
 
 pub struct NativeRenderer {
     #[cfg(feature = "window")]
@@ -17,6 +19,7 @@ pub struct NativeRenderer {
     surface_observation: std::cell::RefCell<surface_slots::SurfaceObservationState>,
     pub document: HtmlDocument,
     layout_time: f64,
+    timeline: timeline::RendererTimeline,
     pub last_paint: Option<crate::domain::graphics::FrameReceipt>,
     asset_host: Option<std::sync::Arc<super::asset_provider::AssetProvider>>,
     input_fonts: parley::FontContext,
@@ -48,7 +51,11 @@ impl Renderer for NativeRenderer {
                     blitz_traits::shell::ColorScheme::Light
                 },
             ));
+        if !self.layout_settled && time_seconds > 0.0 {
+            self.resolve_assets(0.0)?;
+        }
         self.resolve_assets(time_seconds)?;
+        self.timeline.record_time_seconds(time_seconds);
         self.layout_time = time_seconds;
         self.layout_settled = true;
         Ok(())
@@ -110,6 +117,7 @@ impl NativeRenderer {
             ),
             document: configure(HtmlDocument::from_html(html, config)),
             layout_time: 0.0,
+            timeline: timeline::RendererTimeline::default(),
             last_paint: None,
             asset_host: Some(provider),
             input_fonts: fonts,
@@ -282,6 +290,7 @@ impl NativeRenderer {
                 },
             )),
             layout_time: 0.0,
+            timeline: timeline::RendererTimeline::default(),
             last_paint: None,
             asset_host: None,
             input_fonts: fonts,

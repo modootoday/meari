@@ -62,6 +62,35 @@ pub(super) fn visit(
             attrs.insert(attribute.name.clone(), ref_name.clone());
             continue;
         }
+        if attribute.name == meari::application::state_program::FORWARD_REF_ATTRIBUTE
+            && let Value::String(raw) = &attribute.value
+        {
+            let attachment: meari::application::state_program::ForwardRefAttachment =
+                serde_json::from_str(raw)
+                    .map_err(|e| format!("invalid forwardRef carrier: {e}"))?;
+            out.refs.insert(attachment.ref_name.clone(), path.clone());
+            out.forward_refs
+                .insert(attachment.ref_name.clone(), attachment);
+            continue;
+        }
+        if meari::application::state_program::hooks_runtime::is_internal_hook_carrier(
+            &attribute.name,
+        ) {
+            continue;
+        }
+        if tag == "ErrorBoundary"
+            && matches!(
+                attribute.name.as_str(),
+                "fallback"
+                    | "pendingFallback"
+                    | "resetKeys"
+                    | "status"
+                    | "boundaryState"
+                    | "fallbackName"
+            )
+        {
+            continue;
+        }
         if attribute
             .name
             .starts_with(meari::application::carriers::INTERACTIVE_EVENT_PREFIX)

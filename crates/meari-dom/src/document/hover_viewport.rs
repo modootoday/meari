@@ -199,6 +199,33 @@ impl BaseDocument {
         ViewportMut::new(self)
     }
 
+    // Meari: expose deterministic `AnimationTimeline` inspection and stepping on `BaseDocument`.
+    pub fn animation_timeline(&self) -> &crate::animation_timeline::AnimationTimeline {
+        &self.animation_timeline
+    }
+
+    // Meari: advance `AnimationTimeline` monotonically to `time_ms` and restyle/relayout if active.
+    pub fn advance_animation_timeline(
+        &mut self,
+        time_ms: u64,
+    ) -> crate::animation_timeline::AnimationStepResult {
+        let was_active =
+            self.animation_timeline.running && self.animation_timeline.active_animations > 0;
+        let prev_ms = self.animation_timeline.current_time_ms;
+        let mut step = self.animation_timeline.advance_to(time_ms);
+        if step.advanced_to_ms != prev_ms && (was_active || self.has_active_animations) {
+            self.resolve(step.advanced_to_ms as f64 / 1000.0);
+            step = crate::animation_timeline::AnimationStepResult {
+                advanced_to_ms: self.animation_timeline.current_time_ms,
+                active_count: self.animation_timeline.active_animations,
+                needs_restyle: true,
+                completed: !(self.animation_timeline.running
+                    && self.animation_timeline.active_animations > 0),
+            };
+        }
+        step
+    }
+
     pub fn zoom_by(&mut self, increment: f32) {
         *self.viewport_mut().zoom_mut() += increment;
     }

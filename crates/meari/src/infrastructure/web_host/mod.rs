@@ -1,8 +1,51 @@
 use crate::{
     application::screen::measured_viewport,
-    domain::host::{HostCapabilities, HostEnvironment, HostTarget, Support, VisualViewport},
+    domain::{
+        host::{HostCapabilities, HostEnvironment, HostTarget, Support, VisualViewport},
+        overlays::ViewportClampPolicy,
+    },
 };
 pub mod observer;
+
+/// Browser viewport bounds used for top-layer overlay clamping.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewportBounds {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Clamp a floating overlay rectangle inside the active browser viewport bounds.
+pub fn clamp_overlay_position(
+    x: f64,
+    y: f64,
+    overlay_width: f64,
+    overlay_height: f64,
+    viewport: ViewportBounds,
+    policy: ViewportClampPolicy,
+) -> (f64, f64) {
+    match policy {
+        ViewportClampPolicy::None => (x, y),
+        ViewportClampPolicy::FlipAndShift => {
+            let nx = if x + overlay_width > viewport.width && x >= overlay_width {
+                (x - overlay_width).max(0.0)
+            } else {
+                x.clamp(0.0, (viewport.width - overlay_width).max(0.0))
+            };
+            let ny = if y + overlay_height > viewport.height && y >= overlay_height {
+                (y - overlay_height).max(0.0)
+            } else {
+                y.clamp(0.0, (viewport.height - overlay_height).max(0.0))
+            };
+            (nx, ny)
+        }
+        ViewportClampPolicy::ClampEdges { margin_px } => {
+            let margin = margin_px as f64;
+            let max_x = (viewport.width - overlay_width - margin).max(margin);
+            let max_y = (viewport.height - overlay_height - margin).max(margin);
+            (x.clamp(margin, max_x), y.clamp(margin, max_y))
+        }
+    }
+}
 
 /// Reads browser values; it never resizes the browser window or invents safe-area data.
 pub fn snapshot() -> Result<HostEnvironment, String> {

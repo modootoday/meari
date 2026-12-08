@@ -2,6 +2,9 @@ use super::Reader;
 use crate::domain::{
     Diagnostic,
     context::ContextConsumer,
+    effects::{
+        CallbackSlot, CustomHookDef, EffectNode, ErrorBoundarySpec, ForwardRefHandle, MemoSlot,
+    },
     hooks::HookSlot,
     ref_handle::RefBinding,
     state_program::{ReducerSpec, StateBinding},
@@ -13,6 +16,12 @@ pub(super) struct ParsedBody<'a> {
     pub(super) refs: Vec<RefBinding>,
     pub(super) contexts: Vec<ContextConsumer>,
     pub(super) reducers: Vec<ReducerSpec>,
+    pub(super) effects: Vec<EffectNode>,
+    pub(super) memos: Vec<MemoSlot>,
+    pub(super) callbacks: Vec<CallbackSlot>,
+    pub(super) custom_hooks: Vec<CustomHookDef>,
+    pub(super) forward_refs: Vec<ForwardRefHandle>,
+    pub(super) error_boundaries: Vec<ErrorBoundarySpec>,
     pub(super) hook_order: Vec<HookSlot>,
     pub(super) expr: &'a Expr,
 }
@@ -55,6 +64,12 @@ pub(super) fn body<'a>(
     let mut refs = Vec::new();
     let mut contexts = Vec::new();
     let mut reducers = Vec::new();
+    let mut effects = Vec::new();
+    let mut memos = Vec::new();
+    let mut callbacks = Vec::new();
+    let mut custom_hooks = Vec::new();
+    let mut forward_refs = Vec::new();
+    let mut error_boundaries = Vec::new();
     let mut hooks = Vec::new();
     for statement in declarations {
         if let Some((tag, payload)) = parse_metadata_tuple(reader, statement)? {
@@ -77,6 +92,47 @@ pub(super) fn body<'a>(
                     let reducer: ReducerSpec = serde_json::from_str(&payload)
                         .map_err(|_| reader.err(statement, "invalid reducer spec JSON"))?;
                     reducers.push(reducer);
+                    continue;
+                }
+                "meari_effect" => {
+                    let effect: EffectNode = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid effect node JSON"))?;
+                    hooks.push(HookSlot::Effect(effect.id.clone()));
+                    effects.push(effect);
+                    continue;
+                }
+                "meari_memo" => {
+                    let memo: MemoSlot = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid memo slot JSON"))?;
+                    hooks.push(HookSlot::Memo(memo.name.clone()));
+                    memos.push(memo);
+                    continue;
+                }
+                "meari_callback" => {
+                    let cb: CallbackSlot = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid callback slot JSON"))?;
+                    hooks.push(HookSlot::Callback(cb.name.clone()));
+                    callbacks.push(cb);
+                    continue;
+                }
+                "meari_custom_hook" => {
+                    let hook: CustomHookDef = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid custom hook JSON"))?;
+                    hooks.push(HookSlot::CustomHook(hook.name.clone()));
+                    custom_hooks.push(hook);
+                    continue;
+                }
+                "meari_forward_ref" => {
+                    let fwd: ForwardRefHandle = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid forwardRef handle JSON"))?;
+                    hooks.push(HookSlot::ForwardRef(fwd.ref_name.clone()));
+                    forward_refs.push(fwd);
+                    continue;
+                }
+                "meari_error_boundary" => {
+                    let boundary: ErrorBoundarySpec = serde_json::from_str(&payload)
+                        .map_err(|_| reader.err(statement, "invalid error boundary JSON"))?;
+                    error_boundaries.push(boundary);
                     continue;
                 }
                 _ => {
@@ -121,11 +177,17 @@ pub(super) fn body<'a>(
         });
     }
     let stateful = !states.is_empty() || !reducers.is_empty();
-    let keep_hook_order = !refs.is_empty()
+    let has_extended_hooks = !refs.is_empty()
         || !contexts.is_empty()
+        || !effects.is_empty()
+        || !memos.is_empty()
+        || !callbacks.is_empty()
+        || !custom_hooks.is_empty()
+        || !forward_refs.is_empty();
+    let keep_hook_order = has_extended_hooks
         || (!states.is_empty() && hooks.iter().any(|hook| matches!(hook, HookSlot::Id(_))));
     if !stateful {
-        if !hooks.is_empty() && refs.is_empty() && contexts.is_empty() {
+        if !hooks.is_empty() && !has_extended_hooks {
             return Err(reader.err(
                 tail,
                 "explicit ID hook declarations require mixed state layout",
@@ -136,6 +198,12 @@ pub(super) fn body<'a>(
             refs,
             contexts,
             reducers,
+            effects,
+            memos,
+            callbacks,
+            custom_hooks,
+            forward_refs,
+            error_boundaries,
             hook_order: if keep_hook_order { hooks } else { Vec::new() },
             expr: tail,
         });
@@ -154,6 +222,12 @@ pub(super) fn body<'a>(
         refs,
         contexts,
         reducers,
+        effects,
+        memos,
+        callbacks,
+        custom_hooks,
+        forward_refs,
+        error_boundaries,
         hook_order: if keep_hook_order { hooks } else { Vec::new() },
         expr: &call.args[0],
     })

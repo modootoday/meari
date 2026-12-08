@@ -118,6 +118,18 @@ impl crate::document::BaseDocument {
         }
         sets.retain(|_, state| !state.is_empty());
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+        drop(sets);
+        // Meari: keep `AnimationTimeline` synchronized with Stylo's active CSS transitions & `@keyframes`.
+        let time_ms = if now.is_finite() && now > 0.0 {
+            (now * 1000.0).round() as u64
+        } else {
+            0
+        };
+        self.animation_timeline.sync_from_stylo(
+            &self.animations,
+            time_ms,
+            self.has_active_animations,
+        );
 
         // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
         self.stylist.rule_tree().maybe_gc();

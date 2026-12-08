@@ -2,3 +2,4 @@
 
 pub mod app_bundle;
 pub mod hmr;
+pub mod two_host;

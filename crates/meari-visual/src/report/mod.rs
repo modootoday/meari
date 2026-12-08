@@ -41,9 +41,21 @@ pub fn run_one(fixture: &Fixture, cx: &Context) -> Row {
             .map_err(|e| e.to_string())?
             .join("web.html");
         std::fs::write(&html_path, html).map_err(|e| e.to_string())?;
-        let web = web::screenshot(cx.chrome, &html_path, &dir.join("web.png"), &fixture.scroll)?;
-        let native = native::render(&fixture.source, &css, fixture.dark, &fixture.scroll)
-            .map_err(|e| format!("native: {e}"))?;
+        let web = web::screenshot(
+            cx.chrome,
+            &html_path,
+            &dir.join("web.png"),
+            &fixture.scroll,
+            fixture.timeline.as_ref(),
+        )?;
+        let native = native::render(
+            &fixture.source,
+            &css,
+            fixture.dark,
+            &fixture.scroll,
+            fixture.timeline.as_ref(),
+        )
+        .map_err(|e| format!("native: {e}"))?;
         compare::write_png(&dir.join("native.png"), &native)?;
         let diff = compare::diff(&native, &web, cx.tolerance)?;
         compare::write_png(&dir.join("diff.png"), &diff.image)?;

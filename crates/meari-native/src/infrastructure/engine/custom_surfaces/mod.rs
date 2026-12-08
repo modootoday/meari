@@ -1,11 +1,11 @@
 //! Inline retained 2D custom paint surface management and canvas-only repaint on `NativeRenderer`.
-use anyrender::ImageRenderer;
 use blitz_dom::NodeId;
 use blitz_paint::{
     CustomPaintCallback, CustomPaintRegistry, CustomPaintSurface, custom_paint::Affine,
 };
 
 use super::NativeRenderer;
+use crate::infrastructure::engine::filter_fallback;
 use crate::{application::Renderer, domain::Viewport};
 
 impl NativeRenderer {
@@ -132,32 +132,24 @@ impl NativeRenderer {
             &self.custom_surfaces,
         )
         .map_err(str::to_owned)?;
+        let lowered = filter_fallback::lower_scene_for_gpu(&scene, width, height);
         self.custom_surface_dirty = false;
-        Ok(scene)
+        Ok(lowered)
     }
 
     pub(super) fn rasterize_settled(&mut self, viewport: &Viewport) -> Result<Vec<u8>, String> {
         let scale = self.current_paint_scale();
-        let mut renderer =
-            anyrender_vello_cpu::VelloCpuImageRenderer::new(viewport.width, viewport.height);
-        let mut rgba = Vec::new();
-        let mut paint_result = Ok(());
-        renderer.render_to_vec(
-            |scene| {
-                paint_result = blitz_paint::paint_scene_checked_with_custom_surfaces(
-                    scene,
-                    &mut self.document,
-                    scale,
-                    viewport.width,
-                    viewport.height,
-                    0,
-                    0,
-                    &self.custom_surfaces,
-                )
-            },
-            &mut rgba,
-        );
-        paint_result.map_err(str::to_owned)?;
+        let scene = blitz_paint::prepare_scene_checked_with_custom_surfaces(
+            &mut self.document,
+            scale,
+            viewport.width,
+            viewport.height,
+            0,
+            0,
+            &self.custom_surfaces,
+        )
+        .map_err(str::to_owned)?;
+        let rgba = filter_fallback::rasterize_scene(&scene, viewport.width, viewport.height);
         self.custom_surface_dirty = false;
         Ok(rgba)
     }

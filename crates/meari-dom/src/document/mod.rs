@@ -61,7 +61,7 @@ use style::{
     media_queries::MediaList,
     selector_parser::SnapshotMap,
     shared_lock::{SharedRwLock, StylesheetGuards},
-    stylesheets::{AllowImportRules, DocumentStyleSheet, Origin, Stylesheet},
+    stylesheets::{AllowImportRules, DocumentStyleSheet, Origin},
     stylist::Stylist,
 };
 use style_dom::ElementState;
@@ -176,6 +176,10 @@ pub struct BaseDocument {
     /// The Stylo engine
     pub(crate) stylist: Stylist,
     pub(crate) animations: DocumentAnimationSet,
+    // Meari: deterministic animation timeline state synchronized on every document resolve pass.
+    pub(crate) animation_timeline: crate::animation_timeline::AnimationTimeline,
+    // Meari: last settled size-container environments for two-pass `@container` layout-restyle settle.
+    pub(crate) container_query_envs: BTreeMap<NodeId, crate::container_query::ContainerQueryEnv>,
     /// Stylo shared lock
     pub(crate) guard: SharedRwLock,
     /// Stylo invalidation map. We insert into this map prior to mutating nodes.

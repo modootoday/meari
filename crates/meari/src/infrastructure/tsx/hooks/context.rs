@@ -31,10 +31,17 @@ pub(in super::super) struct LocalComponent<'a> {
 pub(in super::super) struct ContextRegistry<'a> {
     pub(in super::super) declarations: BTreeMap<String, DeclaredContext>,
     pub(in super::super) locals: BTreeMap<String, LocalComponent<'a>>,
+    pub(in super::super) forward_refs: BTreeMap<String, super::forward_ref::ForwardRefDef<'a>>,
+    pub(in super::super) expanded_forward_refs: Vec<crate::domain::effects::ForwardRefHandle>,
+    pub(in super::super) used_forward_refs: std::collections::BTreeSet<String>,
+    pub(in super::super) declared_refs: std::collections::BTreeSet<String>,
+    pub(in super::super) callback_names: std::collections::BTreeSet<String>,
+    pub(in super::super) custom_obj_names: std::collections::BTreeSet<String>,
     pub(in super::super) stack: Vec<(String, ContextValue)>,
     pub(in super::super) consumers_seen: Vec<ContextConsumer>,
     pub(in super::super) used_use_context: bool,
     pub(in super::super) use_context_imported: bool,
+    pub(in super::super) use_imperative_handle_imported: bool,
     pub(in super::super) expansion_depth: usize,
 }
 

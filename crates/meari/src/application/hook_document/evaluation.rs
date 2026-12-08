@@ -70,6 +70,8 @@ pub(super) fn evaluate(
     }
 }
 
+use super::projection::{apply_hook_effect_events, has_runtime_hooks};
+
 pub(super) fn bind(
     stamp: DocumentStamp,
     instances: &Instances,
@@ -124,6 +126,13 @@ impl HookDocument {
 
     pub fn values(&self) -> &Owner {
         &self.owner
+    }
+
+    pub fn scheduler(
+        &self,
+        instance: &InstanceHandle,
+    ) -> Option<&crate::application::state_program::EffectScheduler> {
+        self.instances.get(instance).map(|inst| &inst.scheduler)
     }
 
     pub fn snapshot(&self, instance: &InstanceHandle) -> Result<Snapshot, Diagnostic> {
@@ -228,12 +237,57 @@ impl HookDocument {
                 };
                 roots.insert(binding.name.clone(), value);
             }
+            let mut scheduler = crate::application::state_program::EffectScheduler::default();
+            if has_runtime_hooks(&mount.definition) {
+                let tx = candidate.as_ref().expect("owned transaction");
+                let mut state_values =
+                    match super::projection::roots_to_state_values(tx, &roots, |msg| {
+                        Diagnostic::unsupported(mount.definition.root.span, msg)
+                    }) {
+                        Ok(values) => values,
+                        Err(diagnostic) => {
+                            return Err(Box::new(Failure {
+                                instance: Some(mount.instance.clone()),
+                                diagnostic,
+                                cause: None,
+                                candidate,
+                                actions: Vec::new(),
+                            }));
+                        }
+                    };
+                let def_ref = &mount.definition;
+                let bindings_ref = &mount.definition.states;
+                if let Err(message) = scheduler.mount(
+                    def_ref,
+                    &mut state_values,
+                    &BTreeMap::new(),
+                    |events, states_map| {
+                        apply_hook_effect_events(
+                            &mut candidate,
+                            bindings_ref,
+                            &mut roots,
+                            events,
+                            states_map,
+                        )
+                    },
+                ) {
+                    return Err(rejected(
+                        &message,
+                        mount.definition.root.span,
+                        candidate,
+                        Vec::new(),
+                    )
+                    .for_instance(mount.instance));
+                }
+            }
             instances.insert(
                 mount.instance,
                 Instance {
-                    bindings: mount.definition.states,
+                    bindings: mount.definition.states.clone(),
+                    definition: mount.definition,
                     definition_revision: mount.definition_revision,
                     roots,
+                    scheduler,
                 },
             );
         }
@@ -358,8 +412,54 @@ impl HookDocument {
             }
             instance.roots.insert(binding.name.clone(), root);
         }
+        let mut effect_mutated = false;
+        for (key, instance) in &mut instances {
+            if !has_runtime_hooks(&instance.definition) {
+                continue;
+            }
+            let tx = candidate.as_ref().expect("owned transaction");
+            let mut state_values =
+                match super::projection::roots_to_state_values(tx, &instance.roots, |msg| {
+                    Diagnostic::unsupported(Span::default(), msg)
+                }) {
+                    Ok(values) => values,
+                    Err(diagnostic) => {
+                        return Err(Box::new(Failure {
+                            instance: Some(key.clone()),
+                            diagnostic,
+                            cause: None,
+                            candidate,
+                            actions,
+                        }));
+                    }
+                };
+            let def_ref = &instance.definition;
+            let bindings_ref = &instance.bindings;
+            let roots_ref = &mut instance.roots;
+            let mut did_mutate = false;
+            if let Err(message) = instance.scheduler.commit(
+                def_ref,
+                &mut state_values,
+                &BTreeMap::new(),
+                |events, states_map| {
+                    let res = apply_hook_effect_events(
+                        &mut candidate,
+                        bindings_ref,
+                        roots_ref,
+                        events,
+                        states_map,
+                    )?;
+                    did_mutate |= res;
+                    Ok(res)
+                },
+            ) {
+                return Err(rejected(&message, Span::default(), candidate, actions)
+                    .for_instance(key.clone()));
+            }
+            effect_mutated |= did_mutate;
+        }
         let tx = candidate.as_ref().expect("owned transaction");
-        let mut changed = false;
+        let mut changed = effect_mutated;
         for (key, instance) in &instances {
             for (slot, value) in &instance.roots {
                 let old = &self.instances[key].roots[slot];

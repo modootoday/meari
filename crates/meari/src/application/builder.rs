@@ -95,6 +95,56 @@ impl BuildBundle {
         })
     }
 
+    /// Return an HMR artifact for either a single-source or module-graph bundle.
+    pub fn hmr_artifact_any(&self) -> Result<super::hmr::Artifact, String> {
+        if self.files.contains_key(&BuildPath::try_from(
+            "runtime/module-application.json".to_owned(),
+        )?) {
+            return self.module_hmr_artifact();
+        }
+        self.hmr_artifact()
+    }
+
+    /// Read the verified declared asset manifest from the bundle if present.
+    pub fn asset_manifest(&self) -> Result<Option<crate::domain::assets::AssetManifest>, String> {
+        self.validate()?;
+        let path = BuildPath::try_from("runtime/asset-manifest.json".to_owned())?;
+        let Some(bytes) = self.files.get(&path) else {
+            return Ok(None);
+        };
+        let manifest: crate::domain::assets::AssetManifest =
+            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        manifest.validate()?;
+        Ok(Some(manifest))
+    }
+
+    /// Read the compiled stylesheet CSS from the bundle if present.
+    pub fn stylesheet_css(&self) -> Result<Option<String>, String> {
+        self.validate()?;
+        let path = BuildPath::try_from("styles.css".to_owned())?;
+        let Some(bytes) = self.files.get(&path) else {
+            return Ok(None);
+        };
+        std::str::from_utf8(bytes)
+            .map(|css| Some(css.to_owned()))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Build a target-ready HMR revision payload from this verified bundle.
+    pub fn hmr_revision_payload(&self) -> Result<super::hmr::HostRevisionPayload, String> {
+        let css = self.stylesheet_css()?.unwrap_or_default();
+        let asset_manifest_hash = self
+            .asset_manifest()?
+            .map(|manifest| manifest.fingerprint())
+            .transpose()?;
+        let source = if let Some(modules) = self.module_application_definition()? {
+            super::hmr::HmrRevisionSource::Modules(modules)
+        } else {
+            super::hmr::HmrRevisionSource::Single(self.application_definition()?)
+        };
+        super::hmr::HostRevisionPayload::new(source, css, asset_manifest_hash)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.manifest.validate()?;
         if self.files.len() != self.manifest.outputs.len() {

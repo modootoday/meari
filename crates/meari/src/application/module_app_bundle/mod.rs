@@ -13,6 +13,26 @@ pub struct ModuleApplicationDefinition {
 }
 
 impl ModuleApplicationDefinition {
+    pub fn validate_successor(&self, previous: &Self) -> Result<(), String> {
+        previous.validate()?;
+        self.validate()?;
+        self.application.validate_successor(&previous.application)?;
+        Ok(())
+    }
+
+    pub fn state_schema_fingerprint(&self) -> Result<crate::domain::build::ContentHash, String> {
+        let mut schemas = std::collections::BTreeMap::new();
+        for (path, module) in &self.modules.modules {
+            schemas.insert(
+                path.as_str().to_owned(),
+                crate::domain::source_schema::SourceSchema::from_component(&module.component)?,
+            );
+        }
+        let bytes = serde_json::to_vec(&(&self.modules.entry, schemas))
+            .map_err(|error| error.to_string())?;
+        Ok(crate::domain::build::ContentHash::of(&bytes))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1 {
             return Err("unsupported module application schema".into());

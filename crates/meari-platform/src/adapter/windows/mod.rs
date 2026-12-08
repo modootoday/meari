@@ -28,6 +28,8 @@ pub mod clipboard;
 #[cfg(all(windows, feature = "gl"))]
 pub mod gl;
 #[cfg(windows)]
+pub mod menu;
+#[cfg(windows)]
 pub mod sys;
 #[cfg(windows)]
 mod uia_probe;
