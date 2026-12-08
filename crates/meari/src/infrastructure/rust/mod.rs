@@ -170,6 +170,7 @@ impl Reader<'_> {
                         prop: props.remove(0),
                         source: crate::domain::host_callbacks::CallbackSource::CapturedText,
                         capture_prop: props.pop(),
+                        capture_path: Vec::new(),
                         span: span(self.source, expr.span()),
                     },
                 ))
@@ -207,6 +208,7 @@ impl Reader<'_> {
                         },
                         span: span(self.source, expr.span()),
                         capture_prop: None,
+                        capture_path: Vec::new(),
                     },
                 ))
             }
@@ -493,6 +495,9 @@ pub fn parse(source: &str) -> Result<Component, Diagnostic> {
     Ok(Component {
         hook_order,
         states,
+        refs: Vec::new(),
+        contexts: Vec::new(),
+        reducers: Vec::new(),
         client,
         name: sig.ident.to_string(),
         props: props.ok_or_else(|| reader.err(f, "Props struct required"))?,

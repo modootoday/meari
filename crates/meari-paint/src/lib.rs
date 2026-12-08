@@ -6,9 +6,15 @@
 
 mod checked_recording;
 mod color;
+pub mod custom_paint;
 mod surface_observation;
 pub use checked_recording::prepare_scene_checked;
 pub use checked_recording::prepare_scene_observed;
+pub use custom_paint::{
+    CustomPaintCallback, CustomPaintCommand, CustomPaintRegistry, CustomPaintSurface,
+    paint_scene_checked_with_custom_surfaces, paint_scene_with_custom_surfaces,
+    prepare_scene_checked_with_custom_surfaces,
+};
 pub use surface_observation::{Overlap, SurfacePaintNode, SurfacePaintTrace};
 mod debug_overlay;
 mod filters;

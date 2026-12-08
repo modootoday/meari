@@ -171,7 +171,17 @@ impl EventHandler for QueuedHandler<'_> {
                     .push((path.clone(), InputPayload::Text(input.value.clone())));
             } else if let Some(binding) = self.source_inputs.get(&path) {
                 let payload = match binding.kind {
-                    InputKind::Text => Some(InputPayload::Text(input.value.clone())),
+                    InputKind::Text
+                    | InputKind::Select
+                    | InputKind::Textarea
+                    | InputKind::Color => Some(InputPayload::Text(input.value.clone())),
+                    InputKind::Number | InputKind::Range => input
+                        .value
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                        .map(InputPayload::Number)
+                        .or_else(|| Some(InputPayload::Text(input.value.clone()))),
                     InputKind::Checked => chain
                         .first()
                         .and_then(|id| doc.get_node(*id))

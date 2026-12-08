@@ -121,3 +121,7 @@ optional = true
 version = "0.48.1"
 optional = true
 
+[dev-dependencies]
+anyrender_vello_cpu = { version = "=0.18.0", features = ["filters"] }
+blitz-html = { package = "meari-html", path = "../meari-html", version = "0.3.0" }
+

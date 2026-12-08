@@ -146,7 +146,7 @@ fn element(e: &JSXElement<'_>) -> Result<Node, Diagnostic> {
         let JSXAttributeName::Identifier(name) = &a.name else {
             return Err(err(a.as_ref(), "namespaced attributes unsupported"));
         };
-        let mut value = match &a.value {
+        let value = match &a.value {
             None => Value::Bool(true),
             Some(JSXAttributeValue::StringLiteral(s)) => Value::String(jsx_text(s.value.as_str())),
             Some(JSXAttributeValue::ExpressionContainer(c)) => jsx_value(&c.expression)?,
@@ -157,36 +157,7 @@ fn element(e: &JSXElement<'_>) -> Result<Node, Diagnostic> {
                 ));
             }
         };
-        use crate::domain::host_callbacks::CallbackSource;
-        let callback_source = match (name.name.as_str(), tag.as_str()) {
-            ("onClick", "button" | "Button") => Some(CallbackSource::Action),
-            ("onOpenChange", "Dialog" | "AlertDialog")
-            | ("onCheckedChange", "Switch" | "Checkbox") => Some(CallbackSource::BooleanValue),
-            ("onValueChange", "RadioGroup") => Some(CallbackSource::SelectionValue),
-            ("onValueCommit", "input" | "Input") => Some(CallbackSource::CurrentTargetText),
-            _ => None,
-        };
-        if let (Some(source), Value::Prop(prop)) = (callback_source, &value) {
-            value = Value::Callback(crate::domain::host_callbacks::CallbackHandler {
-                prop: prop.clone(),
-                source,
-                capture_prop: None,
-                span: location(a.as_ref()),
-            });
-        }
-        if callback_source == Some(CallbackSource::SelectionValue)
-            && let Value::Callback(handler) = &mut value
-            && handler.source == CallbackSource::BooleanValue
-        {
-            handler.source = CallbackSource::SelectionValue;
-        }
-        if name.name == "onValueCommit"
-            && callback_source == Some(CallbackSource::CurrentTargetText)
-            && let Value::Callback(handler) = &mut value
-            && handler.source == CallbackSource::BooleanValue
-        {
-            handler.source = CallbackSource::CurrentTargetText;
-        }
+        let value = callbacks::normalize_attribute(&tag, &name.name, location(a.as_ref()), value);
         attributes.push(Attribute {
             name: name.name.to_string(),
             value,
@@ -587,6 +558,9 @@ fn parse_source(source: &str, local_modules: bool) -> Result<Component, Diagnost
             hook_order
         },
         states,
+        refs: Vec::new(),
+        contexts: Vec::new(),
+        reducers: Vec::new(),
         client: !parsed.program.directives.is_empty(),
         name: f
             .id

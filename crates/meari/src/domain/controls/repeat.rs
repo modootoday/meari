@@ -75,6 +75,12 @@ pub fn substitute_local(node: &mut Node, name: &str, replacement: &Value) {
         {
             *member.root = replacement.clone();
         }
+        if let Value::Callback(handler) = value
+            && handler.capture_prop.as_deref() == Some(name)
+            && let Value::Prop(prop_name) = replacement
+        {
+            handler.capture_prop = Some(prop_name.clone());
+        }
         if matches!(value, Value::Local(binding) if binding == name) {
             *value = replacement.clone();
         }
@@ -165,20 +171,25 @@ impl Repeat {
                     ));
                 }
             },
-            Value::State(name) => match component
-                .states
-                .iter()
-                .find(|state| state.name == *name)
-                .and_then(|state| super::super::state_program::string_items(&state.initial))
-            {
-                Some(items) if !items.is_empty() => PropType::String,
-                _ => {
+            Value::State(name) => {
+                let state = component
+                    .states
+                    .iter()
+                    .find(|state| state.name == *name)
+                    .ok_or_else(|| fail(self.source_span, "repeat state source is unknown"))?;
+                if let Some(items) = super::super::state_program::string_items(&state.initial)
+                    && !items.is_empty()
+                {
+                    PropType::String
+                } else if let Some(element) = structured_record_element(&state.initial) {
+                    element
+                } else {
                     return Err(fail(
                         self.source_span,
-                        "repeat state source requires a non-empty string array literal",
+                        "repeat state source requires a non-empty string or object array literal",
                     ));
                 }
-            },
+            }
             _ => {
                 return Err(fail(
                     self.source_span,
@@ -206,6 +217,15 @@ impl Repeat {
                 .states
                 .iter()
                 .any(|state| state.name == local_name || state.setter == local_name)
+            || scoped.refs.iter().any(|binding| binding.name == local_name)
+            || scoped
+                .contexts
+                .iter()
+                .any(|consumer| consumer.binding == local_name)
+            || scoped
+                .reducers
+                .iter()
+                .any(|reducer| reducer.name == local_name || reducer.dispatch == local_name)
             || id_bindings.contains(&local_name)
         {
             local_name.push('X');
@@ -217,12 +237,16 @@ impl Repeat {
         scoped.root = self.template.clone();
         substitute_local(&mut scoped.root, &self.item, &Value::Prop(local_name));
         let ids = super::super::hooks::ids(&scoped.root);
-        if scoped.states.is_empty() || ids.is_empty() {
+        if (scoped.states.is_empty() && scoped.refs.is_empty() && scoped.contexts.is_empty())
+            || ids.is_empty()
+        {
             scoped.hook_order.clear();
         } else {
             scoped.hook_order.retain(|slot| match slot {
                 super::super::hooks::HookSlot::Id(name) => ids.contains(name),
-                super::super::hooks::HookSlot::State(_) => true,
+                super::super::hooks::HookSlot::State(_)
+                | super::super::hooks::HookSlot::Ref(_)
+                | super::super::hooks::HookSlot::Context(_) => true,
             });
         }
         super::super::validation::validate(&scoped)
@@ -244,6 +268,10 @@ impl Repeat {
                         match &mut attribute.value {
                             Value::Predicate(expression) => expression.erase_spans(),
                             Value::Callback(handler) => handler.span = Span::default(),
+                            Value::BoundCallback(handler) => handler.span = Span::default(),
+                            Value::NodeSlot(super::super::node_slots::NodeSlot::Content(nodes)) => {
+                                nodes.iter_mut().for_each(visit)
+                            }
                             _ => {}
                         }
                     }
@@ -256,6 +284,44 @@ impl Repeat {
         }
         visit(&mut self.template);
     }
+}
+
+fn structured_record_element(
+    value: &super::super::component_state::StateValue,
+) -> Option<PropType> {
+    use super::super::hook_expression::LiteralShape;
+    fn to_prop_type(shape: &LiteralShape) -> Option<PropType> {
+        match shape {
+            LiteralShape::Boolean => Some(PropType::Bool),
+            LiteralShape::Text | LiteralShape::Number => Some(PropType::String),
+            LiteralShape::Array(items) if items.len() == 1 => {
+                Some(PropType::Array(Box::new(to_prop_type(&items[0])?)))
+            }
+            LiteralShape::Record(fields) => {
+                let props = fields
+                    .iter()
+                    .map(|(name, kind)| {
+                        Some(Prop {
+                            name: name.clone(),
+                            kind: to_prop_type(kind)?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(PropType::Record(props))
+            }
+            _ => None,
+        }
+    }
+    let super::super::component_state::StateValue::Structured(expression) = value else {
+        return None;
+    };
+    let LiteralShape::Array(items) = expression.literal_shape().ok()? else {
+        return None;
+    };
+    if items.len() != 1 || !matches!(items[0], LiteralShape::Record(_)) {
+        return None;
+    }
+    to_prop_type(&items[0])
 }
 
 fn identifier(name: &str) -> bool {

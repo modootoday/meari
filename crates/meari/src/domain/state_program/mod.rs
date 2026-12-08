@@ -39,6 +39,8 @@ pub enum StateUpdate {
         item: String,
         source: Option<String>,
     },
+    /// Typed payload action dispatched to a `useReducer` (`dispatch({ type: "select", ... })`).
+    DispatchPayload(reducer::ReducerActionPayload),
 }
 
 impl StateUpdate {
@@ -83,6 +85,30 @@ pub struct StateEvent {
 
 impl StateEvent {
     pub fn validate(&self, bindings: &[StateBinding]) -> Result<(), String> {
+        self.validate_with_reducers(bindings, &[])
+    }
+
+    pub fn validate_with_reducers(
+        &self,
+        bindings: &[StateBinding],
+        reducers: &[reducer::ReducerSpec],
+    ) -> Result<(), String> {
+        if let StateUpdate::DispatchPayload(payload) = &self.update {
+            payload.validate()?;
+            let spec = reducers
+                .iter()
+                .find(|spec| spec.dispatch == self.setter)
+                .ok_or("unknown reducer dispatch setter")?;
+            if spec.branches.is_empty() {
+                return Ok(());
+            }
+            let branch = spec
+                .branches
+                .iter()
+                .find(|branch| branch.action_type == payload.action_type)
+                .ok_or("unknown reducer action_type")?;
+            return branch.matches_payload(payload);
+        }
         let binding = bindings
             .iter()
             .find(|binding| binding.setter == self.setter)
@@ -214,7 +240,8 @@ impl StateEvent {
             | StateUpdate::HookCapture(_)
             | StateUpdate::HookReduce(_)
             | StateUpdate::Append { .. }
-            | StateUpdate::Remove { .. } => {
+            | StateUpdate::Remove { .. }
+            | StateUpdate::DispatchPayload(_) => {
                 return Err("state expression requires a render capture/runtime update".into());
             }
             _ => return Err("state setter update type mismatch".into()),
@@ -223,7 +250,9 @@ impl StateEvent {
 }
 
 mod hook_update;
+pub mod reducer;
 pub(crate) use hook_update::literal as hook_literal;
+pub use reducer::{ReducerActionPayload, ReducerBranch, ReducerPayloadField, ReducerSpec};
 
 /// A dense string array: the one state collection a keyed `.map` renders as siblings.
 pub fn string_items(value: &StateValue) -> Option<Vec<String>> {

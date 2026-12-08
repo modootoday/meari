@@ -142,6 +142,7 @@ pub(crate) fn lower(expression: &Expression<'_>) -> Result<CallbackHandler, Diag
             end: expression.span().end as usize,
         },
         capture_prop,
+        capture_path: Vec::new(),
     })
 }
 

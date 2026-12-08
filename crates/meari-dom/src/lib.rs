@@ -94,6 +94,12 @@ pub use resolved_style::{
 };
 pub use stylo_to_kurbo::resolve_2d_transform;
 
+pub mod computed_snapshot;
+pub use computed_snapshot::{
+    ComputedNodeSnapshot, ComputedTreeSnapshot, CornerRadii, EdgeSizes, FlexGridSnapshot,
+    LayoutRect, RgbaColor, TransformMatrix2D, TypographySnapshot,
+};
+
 pub mod net;
 pub mod util;
 

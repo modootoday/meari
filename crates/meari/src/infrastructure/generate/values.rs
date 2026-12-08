@@ -161,6 +161,16 @@ pub(super) fn value(binding: &Value, language: Language, props: &[Prop]) -> Stri
                             serde_json::to_string(item).unwrap()
                         )
                     }
+                    StateUpdate::DispatchPayload(payload) => {
+                        let mut parts = vec![format!(
+                            "type: {}",
+                            serde_json::to_string(&payload.action_type).unwrap()
+                        )];
+                        for (key, value) in &payload.fields {
+                            parts.push(format!("{key}: {}", state_literal(value)));
+                        }
+                        format!("{{ {} }}", parts.join(", "))
+                    }
                 };
                 format!("() => {}({update})", event.setter)
             }
@@ -174,8 +184,13 @@ pub(super) fn value(binding: &Value, language: Language, props: &[Prop]) -> Stri
                 "event => {}(event.currentTarget.{})",
                 binding.setter,
                 match binding.kind {
-                    crate::domain::input_event::InputKind::Text => "value",
                     crate::domain::input_event::InputKind::Checked => "checked",
+                    crate::domain::input_event::InputKind::Text
+                    | crate::domain::input_event::InputKind::Select
+                    | crate::domain::input_event::InputKind::Textarea
+                    | crate::domain::input_event::InputKind::Number
+                    | crate::domain::input_event::InputKind::Range
+                    | crate::domain::input_event::InputKind::Color => "value",
                 }
             ),
         },

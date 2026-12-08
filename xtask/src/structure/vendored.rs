@@ -64,6 +64,11 @@ pub fn verify(crate_dir: &Path, manifest: &str) -> Vec<String> {
         listed.insert(rel.to_string());
         match fs::read(crate_dir.join(rel)) {
             Ok(bytes) if sha256_hex(&bytes) == hash => {}
+            Ok(bytes)
+                if std::str::from_utf8(&bytes).is_ok_and(|text| {
+                    text.contains("\r\n")
+                        && sha256_hex(text.replace("\r\n", "\n").as_bytes()) == hash
+                }) => {}
             Ok(_) => drift.push(format!("{}: {rel} changed", crate_dir.display())),
             Err(_) => drift.push(format!("{}: {rel} missing", crate_dir.display())),
         }
@@ -154,5 +159,27 @@ mod tests {
         let root = fixture("empty");
         fs::write(root.join("v/VENDORED.sha256"), "# nothing\n").unwrap();
         assert!(!load(&root).drift.is_empty());
+    }
+
+    #[test]
+    fn crlf_normalized_text_matches_lf_manifest_while_content_drift_fails() {
+        let root = fixture("crlf");
+        fs::write(
+            root.join("v/src/lib.rs"),
+            "#[cfg(windows)]\r\nfn a() {}\r\n",
+        )
+        .unwrap();
+        let v = load(&root);
+        assert!(v.drift.is_empty(), "{:?}", v.drift);
+        assert!(v.exempt(&root.join("v/src/lib.rs")));
+
+        fs::write(
+            root.join("v/src/lib.rs"),
+            "#[cfg(windows)]\r\nfn drifted() {}\r\n",
+        )
+        .unwrap();
+        let v = load(&root);
+        assert_eq!(v.drift.len(), 1, "{:?}", v.drift);
+        assert!(!v.exempt(&root.join("v/src/lib.rs")));
     }
 }

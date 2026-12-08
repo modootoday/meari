@@ -64,6 +64,8 @@ pub struct CallbackHandler {
     pub span: super::super::Span,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_prop: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capture_path: Vec<String>,
 }
 
 /// Serializable intent identity. Only a host-owned CallbackHandle grants dispatch.
@@ -146,6 +148,7 @@ impl BoundCallback {
             source,
             span: self.span,
             capture_prop: None,
+            capture_path: Vec::new(),
         }
         .invoke_arguments(arguments)
     }
